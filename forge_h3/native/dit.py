@@ -227,15 +227,24 @@ class FinalLayer(nn.Module):
         return _pdd_head(self.video_out, mod(video_seg), grid, start, stop), None
 
 
+PDD_SIGMA_TOLERANCE = 1e-3
+
+
 def pdd_span(grid, sigma, sample_sigmas) -> tuple[int, int]:
     """The grid intervals [start, stop) a sampler step covers: from the grid point nearest its sigma to the one
-    nearest the next sigma of the schedule, one interval at least."""
+    nearest the next sigma of the schedule, one interval at least.
+
+    The next sigma is the highest one of the schedule below this sigma (a sigma within PDD_SIGMA_TOLERANCE counts as
+    this step's own). So a midpoint evaluation (DPM2, DPM++ 2S a, DPM++ SDE) ends at the end of its own step even
+    when it lies closer to that end than to its start; the nearest listed sigma and the one after it would give it
+    the heads of the following step too."""
     if grid is None or sample_sigmas is None:
         raise ValueError("MiniMax H3 PDD heads need the sampler's sigma schedule and the checkpoint's sigma grid")
     n = len(grid) - 1
     sigma = float(sigma)
-    i = int((sample_sigmas.to(torch.float32).cpu() - sigma).abs().argmin())
-    sigma_next = float(sample_sigmas[min(i + 1, sample_sigmas.shape[0] - 1)])
+    listed = sample_sigmas.to(torch.float32).cpu().tolist()
+    below = [s for s in listed if s < sigma - PDD_SIGMA_TOLERANCE]
+    sigma_next = max(below) if below else min(listed)
     start, stop = (min(range(n + 1), key=lambda k: abs(grid[k] - s)) for s in (sigma, sigma_next))
     start = min(start, n - 1)
     return start, max(stop, start + 1)
