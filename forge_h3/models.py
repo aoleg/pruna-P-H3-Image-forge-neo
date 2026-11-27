@@ -1,6 +1,7 @@
 """Read only safetensors headers; never deserialize a checkpoint to discover it."""
 
 import json
+import re
 import struct
 from dataclasses import dataclass
 from functools import lru_cache
@@ -9,7 +10,8 @@ from pathlib import Path
 from .contracts import H3Error
 
 MAX_HEADER_BYTES = 32 * 1024 * 1024
-ROLE_LABELS = {"dit": "diffusion model", "text_encoder": "text encoder", "vae": "VAE", "audio_vae": "audio VAE"}
+ROLE_LABELS = {"dit": "diffusion model", "text_encoder": "text encoder", "text_projection": "text encoder projection",
+               "vae": "VAE", "audio_vae": "audio VAE"}
 # what a generation needs under VAE / Text Encoder
 REQUIRED_ROLES = ("text_encoder", "vae")
 
@@ -148,6 +150,8 @@ def read_header(path):
 PH3_IMAGE = "ph3-image"
 H3_IMAGE = "h3-image"
 H3 = "h3"
+# Molmo2-8B standing in for the 32B text encoder, behind a projection file (native/molmo.py)
+MOLMO = "molmo2"
 # P-H3-Image's text encoder carries Pruna's text connector; the image decoders make one frame per latent
 # (3 x 16 x 16), MiniMax-H3-Image's with 16 heads of 64 (P-H3-Image's has 32)
 TEXT_CONNECTOR = "text_connector.proj.weight"
@@ -157,6 +161,51 @@ DIT_KEYS = {"video_patch_proj.weight", "condition_proj.weight", "final_layer.vid
 DIT_AUDIO_KEY = "audio_patch_proj.weight"
 # a checkpoint may ask for an attention kernel per block (ComfyUI's comfy_attention); Forge Neo picks one globally
 ATTENTION_KEY = "blocks.0.attn.comfy_attention.config"
+
+
+# Molmo2 by its tensors: allenai's embedding table and the fused query/key/value projection, quantized (the INT8
+# ConvRot files) or plain
+MOLMO_EMBEDDING = "model.transformer.wte.embedding"
+MOLMO_BLOCKS = "model.transformer.blocks."
+MOLMO_ATTENTION = "self_attn.att_proj"
+MOLMO_QUANTIZED = ".qweight"
+MOLMO_PLAIN = ".weight"
+_MOLMO_BLOCK = re.compile(re.escape(MOLMO_BLOCKS) + r"(\d+)\.")
+# a ClipProj-style projection file: standardization vectors around a linear map ("W"), a residual MLP or both; its
+# metadata names the hidden state it reads ("tap": the state entering that layer, 0 = the embeddings)
+PROJECTION_STATS = ("mean_in", "std_in", "mean_out", "std_out")
+PROJECTION_LINEAR = "W"
+PROJECTION_MLP = "mlp."
+PROJECTION_TAP = "tap"
+DEFAULT_TAP = 24
+# a projection is a few hundred MB; larger files next to the text encoder are not opened when looking for one
+MAX_PROJECTION_BYTES = 4 * 1024**3
+MISSING_PROJECTION = ("A Molmo2 text encoder needs its H3 projection, which turns Molmo2's states into the conditioning "
+                      "H3 reads: put molmo2-8b-h3-tap24-phaseb-pilot.safetensors (Alissonerdx/Molmo2-8B-Minimax-H3 on "
+                      "Hugging Face, folder projections) next to the text encoder, or select it under VAE / Text "
+                      "Encoder.")
+
+
+def is_molmo(keys) -> bool:
+    return MOLMO_EMBEDDING in keys and any(f"{MOLMO_BLOCKS}0.{MOLMO_ATTENTION}{suffix}" in keys
+                                           for suffix in (MOLMO_QUANTIZED, MOLMO_PLAIN))
+
+
+def is_projection(keys) -> bool:
+    return all(k in keys for k in PROJECTION_STATS) and (PROJECTION_LINEAR in keys
+                                                         or any(k.startswith(PROJECTION_MLP) for k in keys))
+
+
+def molmo_layers(keys) -> int:
+    found = {int(m.group(1)) for k in keys if (m := _MOLMO_BLOCK.match(k))}
+    return max(found) + 1 if found else 0
+
+
+def read_tap(metadata) -> int:
+    try:
+        return int((metadata or {}).get(PROJECTION_TAP, DEFAULT_TAP))
+    except (TypeError, ValueError):
+        return DEFAULT_TAP
 
 
 @dataclass(frozen=True)
@@ -171,6 +220,10 @@ def _role(keys):
     clean = {k.removeprefix("model.diffusion_model.") for k in keys}
     if DIT_KEYS <= clean:
         return "dit"
+    if is_molmo(keys):
+        return "text_encoder"
+    if is_projection(keys):
+        return "text_projection"
     if (any(k.endswith("embed_tokens.weight") for k in keys) and any("visual." in k for k in keys)
             and (any("layers.49." in k for k in keys) or TEXT_CONNECTOR in keys)):
         return "text_encoder"
@@ -182,6 +235,8 @@ def _role(keys):
 
 
 def _variant(role, header, keys):
+    if role == "text_encoder" and is_molmo(keys):
+        return MOLMO
     if role == "text_encoder" and TEXT_CONNECTOR in keys:
         return PH3_IMAGE
     if role == "vae" and header.get("decoder.proj_out.weight", {}).get("shape", [0])[0] == STILL_PROJ_OUT:
@@ -243,6 +298,8 @@ def _quantization(header, keys, path=None):
         return " + ".join(labels)
     if any(k.endswith(".weight_s_rel") for k in keys):
         return "w6a8"
+    if any(k.endswith(MOLMO_QUANTIZED) and header[k].get("dtype") == "I8" for k in keys):
+        return "int8"
     if any("weight_scale" in k or "scale_weight" in k for k in keys):
         return "int8" if any(v.get("dtype") == "I8" for k, v in header.items() if k != "__metadata__") else "fp8"
     return "plain"
@@ -285,15 +342,61 @@ def inspect_model(path):
     return ModelInfo(path, role, _quantization(header, keys, path), variant)
 
 
+def find_projection(text_encoder_path):
+    """The projection file that sits next to a Molmo2 text encoder, told by its tensors and never by its name; None
+    when the folder has none. With several the choice is the user's."""
+    text_encoder_path = Path(text_encoder_path).resolve()
+    width = read_header(text_encoder_path).get(MOLMO_EMBEDDING, {}).get("shape", [0, 0])[1]
+    found = []
+    for path in sorted(text_encoder_path.parent.glob("*.safetensors")):
+        try:
+            stat = path.stat()
+            if path == text_encoder_path or stat.st_size > MAX_PROJECTION_BYTES:
+                continue
+            # not through the cache: these are other models' files, read once each
+            header = _read_header.__wrapped__(str(path), stat.st_size, stat.st_mtime_ns)
+        except (H3Error, OSError):
+            continue
+        keys = set(header) - {"__metadata__"}
+        if is_projection(keys) and header["mean_in"]["shape"] == [width]:
+            found.append(path)
+    if len(found) > 1:
+        names = ", ".join(p.name for p in found)
+        raise H3Error(f"{len(found)} Molmo2 projection files are next to {text_encoder_path.name} ({names}). Select "
+                      "the one to use under VAE / Text Encoder.")
+    return inspect_model(found[0]) if found else None
+
+
+def check_projection(text_encoder, projection, text_dim=None):
+    """A projection must read a hidden state the Molmo2 file still has (the cut-down copies stop after the layer
+    their projection reads) and have the widths of both ends."""
+    encoder, header = read_header(text_encoder.path), read_header(projection.path)
+    layers = molmo_layers(set(encoder))
+    tap = read_tap(header.get("__metadata__"))
+    if not 0 < tap <= layers:
+        raise H3Error(f"{projection.path.name} reads Molmo2's state after layer {tap}, and {text_encoder.path.name} "
+                      f"has {layers} layers. Select the projection made for this file.")
+    width = encoder[MOLMO_EMBEDDING]["shape"][1]
+    if header["mean_in"]["shape"] != [width]:
+        raise H3Error(f"{projection.path.name} takes {header['mean_in']['shape'][0]}-wide states, and "
+                      f"{text_encoder.path.name} gives {width}-wide ones.")
+    if text_dim and header["mean_out"]["shape"] != [text_dim]:
+        raise H3Error(f"{projection.path.name} gives {header['mean_out']['shape'][0]}-wide conditioning, and the "
+                      f"checkpoint reads {text_dim}.")
+
+
 @dataclass(frozen=True)
 class Components:
     dit: ModelInfo
     text_encoder: ModelInfo
     vae: ModelInfo
+    # the projection behind a Molmo2 text encoder: selected, or found next to it
+    text_projection: ModelInfo | None = None
 
     @property
     def models(self):
-        return (self.dit, self.text_encoder, self.vae)
+        projection = () if self.text_projection is None else (self.text_projection,)
+        return (self.dit, self.text_encoder, *projection, self.vae)
 
     @property
     def profile(self):
@@ -305,15 +408,18 @@ class Components:
     @property
     def experimental(self) -> str:
         """A pairing the models were not released with, in words for the console, the panel and the infotext; empty
-        for a released set. Both are MiniMax-H3-Image with a part of P-H3-Image. Its 4B text encoder: Pruna distilled
-        that encoder (and its text connector) to stand in for the H3 32B one in front of an H3 DiT, so the
+        for a released set. All are MiniMax-H3-Image with another model's part. P-H3-Image's 4B text encoder: Pruna
+        distilled that encoder (and its text connector) to stand in for the H3 32B one in front of an H3 DiT, so the
         conditioning has the width and, by reports, the meaning this checkpoint reads; the checkpoint itself was never
-        trained on it. Its VAE: the same H3 encoder and latent statistics with another single-frame decoder, so it
-        reads the same latents; users report finer detail from it."""
+        trained on it. Molmo2-8B: a community projection fitted to the 32B encoder's conditioning does the same for
+        Molmo2's states. P-H3-Image's VAE: the same H3 encoder and latent statistics with another single-frame
+        decoder, so it reads the same latents; users report finer detail from it."""
         if self.dit.variant != H3_IMAGE:
             return ""
         parts = [label for variant, label in ((self.text_encoder.variant, "P-H3-Image text encoder"),
                                               (self.vae.variant, "P-H3-Image VAE")) if variant == PH3_IMAGE]
+        if self.text_encoder.variant == MOLMO:
+            parts.insert(0, "Molmo2 text encoder")
         return " + ".join(parts)
 
     @property
@@ -347,6 +453,18 @@ def resolve_components(dit_path, module_paths):
     for role in REQUIRED_ROLES:
         if role not in resolved:
             raise H3Error(f"Select the H3 {ROLE_LABELS[role]} in Forge's VAE / Text Encoder field.")
+    projection = resolved.get("text_projection")
+    if resolved["text_encoder"].variant == MOLMO:
+        # Molmo2's states mean nothing to H3 until the projection has turned them into the 32B encoder's conditioning
+        projection = projection or find_projection(resolved["text_encoder"].path)
+        if projection is None:
+            raise H3Error(MISSING_PROJECTION)
+        widths = [v["shape"][1] for k, v in read_header(dit.path).items()
+                  if k.removeprefix("model.diffusion_model.") == "condition_proj.weight"]
+        check_projection(resolved["text_encoder"], projection, widths[0] if widths else None)
+        resolved["text_projection"] = projection
+    elif projection is not None:
+        raise H3Error(f"{projection.path.name} is a Molmo2 projection: it goes with a Molmo2 text encoder. Deselect it.")
     components = Components(**resolved)
     if components.dit.variant == H3_IMAGE:
         # its own parts are the H3 32B text encoder and the MiniMax-H3-Image VAE; P-H3-Image's 4B encoder and its VAE

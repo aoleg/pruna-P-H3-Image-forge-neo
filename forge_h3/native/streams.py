@@ -75,6 +75,9 @@ class Generation:
     refs: list = field(default_factory=list)
     # vision block token ranges of the prompt, which the DiT tags as video modality
     vision_spans: list = field(default_factory=list)
+    # with a text-only encoder (Molmo2) the pictures leave no vision block: the tokens their labels put before the
+    # prompt
+    label_tokens: int = 0
     frame: torch.Tensor | None = None  # [1, 3, H, W] float in [0, 1], after decoding
     memory_reported: bool = False      # the first sampling step printed its working memory
     # a blank reference for part of the denoising: (sigma_from, sigma_to), the conditioning then carries both prompts

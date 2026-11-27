@@ -208,7 +208,8 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
             predictor = getattr(self.forge_objects.unet.model, "predictor", None)
             blank = thresholds(window, getattr(predictor, "percent_to_sigma", lambda percent: 1.0 - percent))
         self.generation = Generation(shapes=shapes, seed=seed, refs=refs,
-                                     vision_spans=list(self.text_processing_engine_h3.vision_spans), blank=blank)
+                                     vision_spans=list(self.text_processing_engine_h3.vision_spans), blank=blank,
+                                     label_tokens=self.text_processing_engine_h3.label_tokens)
         self.forge_objects.unet.model.diffusion_model.generation = self.generation
         self._reserve_working_memory()
         return (1, 1, shapes.size)
@@ -249,8 +250,10 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
     def get_learned_conditioning(self, prompt: list[str]):
         raise_pending_error()
         images = self.condition_images()
-        # room for the activations too: a picture's vision tokens did not fit next to the resident DiT
-        pictures = [tuple(image.shape[-3:-1]) for image in images]
+        # room for the activations too: a picture's vision tokens did not fit next to the resident DiT (an encoder
+        # that reads text only has none)
+        sees_pictures = self.text_processing_engine_h3.sees_pictures
+        pictures = [tuple(image.shape[-3:-1]) for image in images] if sees_pictures else []
         memory_management.load_models_gpu([self.forge_objects.clip.patcher], memory_required=prompt_memory(pictures))
         # the same pictures for the prompt and the negative prompt: they come before either text
         return self.text_processing_engine_h3(prompt, images=images, picture_label=getattr(self, "picture_label", PICTURE_LABEL),

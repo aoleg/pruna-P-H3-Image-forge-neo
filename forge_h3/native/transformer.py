@@ -174,7 +174,7 @@ class MiniMaxH3Model(nn.Module):
         if blank is not None:
             # a blank reference for part of the denoising: the conditioning carries the with-picture prompt, then the
             # plain one; this step's sigma picks one, with or without the reference rows (blank_reference.py)
-            with_len, _ = blank_split(context.shape[1], spans[-1][1] if spans else 0)
+            with_len, _ = blank_split(context.shape[1], spans[-1][1] if spans else generation.label_tokens)
             if blank_active(float(timestep.flatten()[0]) / 1000.0, *blank):
                 context = context[:, :with_len]
             else:

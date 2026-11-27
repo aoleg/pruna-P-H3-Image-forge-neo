@@ -1,6 +1,6 @@
 # Installation and troubleshooting
 
-Version 0.18.3. The H3 architecture runs on Forge Neo's own loader, samplers and memory management; the extension installs no Python package. See the [README](../README.md) for the short version.
+Version 0.19.0. The H3 architecture runs on Forge Neo's own loader, samplers and memory management; the extension installs no Python package. See the [README](../README.md) for the short version.
 
 ## Requirements
 
@@ -36,6 +36,8 @@ From [Comfy-Org/MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Im
 
 The text encoder is MiniMax H3's own, so a file you already have for H3 works, Merserk's INT4 and unsloth's GGUF included. Experimental: `p-h3-image_text_encoder_*` (P-H3-Image's 4B encoder with its text connector) is accepted in its place and marked as experimental in the console, the panel and the infotext; the recipe stays MiniMax-H3-Image's. Also experimental: `p-h3-image_vae_*` in place of `minimax_h3_image_vae_fp16`, with either text encoder; both VAEs share the H3 encoder and latents, and only the decoder differs. `qwen3vl_32b_minimax_h3_nvfp4_awq` is refused (see below). `qwen3.5_9b_w4a8_gptq` is the prompt enhancer and is not used.
 
+Experimental as well: Molmo2-8B in place of the 32B text encoder. It needs two files in the same folder: `molmo2_8b_int8_convrot.safetensors` (9.3 GB with all 36 layers from [Alissonerdx/Molmo2-8B-Minimax-H3](https://huggingface.co/Alissonerdx/Molmo2-8B-Minimax-H3), or the 7.2 GB copy in `int8-l25` of [KalponicStudio/Molmo2-8B-H3Encoder-Ojon](https://huggingface.co/KalponicStudio/Molmo2-8B-H3Encoder-Ojon)) and the projection `projections/molmo2-8b-h3-tap24-phaseb-pilot.safetensors` (0.3 GB) from the first repository. Select the text encoder; the projection next to it is found by its tensors. Selecting the projection as well is allowed, and needed when the folder holds more than one. The projection names the layer it reads (24), and the file must have that many layers. Molmo2 goes with the MiniMax-H3-Image checkpoint only, reads text only, and the console says which projection it took and how many layers it runs.
+
 The checkpoint is recognized by its tensors: the H3 DiT without the audio stream, with six stacked output heads. The sigma grid of the heads is read from the file's metadata; a file without it (a repack, a GGUF) gets the published grid. The VAE is recognized by its 2D decoder (24 blocks, 16 heads) and has to be selected with this checkpoint and no other.
 
 ### P-H3-Image
@@ -68,7 +70,7 @@ Files are recognized by their tensor layout, not by their name.
 
 1. Pick the UI preset: **h3image** for MiniMax-H3-Image (the **H3-Image LCM** sampler, Simple, 6 steps by default; MiniMax's reference is Euler, Simple, 6 steps), **ph3** for P-H3-Image. If you used the h3image preset before 0.12.0, Forge may have saved its old sampler, schedule and steps: set them under **Settings → Presets → H3IMAGE**. For Euler and Heun, the schedules **H3-Image 8-step**, **8-step softer** and **6-step** are named for the step count they were tuned at and resample to any other count; see the README for what each is. The preset sets sampler, schedule, steps, CFG and Shift; selecting an H3 checkpoint also re-applies the profile's sampler, schedule and CFG, whatever preset is active.
 2. Select the checkpoint in the checkpoint selector.
-3. Under **VAE / Text Encoder**, select the text encoder and the VAE, one of each. The **Components** part of the **MiniMax H3** panel lists what was recognized and which model it is.
+3. Under **VAE / Text Encoder**, select the text encoder and the VAE, one of each (a Molmo2 text encoder takes its projection from its own folder, or select that file too). The **Components** part of the **MiniMax H3** panel lists what was recognized and which model it is.
 4. Set Width and Height: multiples of 32, at least 64. MiniMax-H3-Image works from 4 to 20 MP and is best around 16 MP (4096×4096, 4736×3552, 5024×3360, 5472×3072, 6272×2688). P-H3-Image renders best at about 8 MP (2912×2912 and the sizes in its README) and edits at about 4 MP.
 5. For a LoRA, add it to the prompt: `<lora:p-h3-image_lora_bf16:1>` puts P-H3-Image on a MiniMax H3 checkpoint. On a quantized checkpoint the extension keeps the INT8 matmuls and adds the LoRA as a low-rank term; set **Diffusion in Low Bits** to **Automatic (fp16 LoRA)** if Forge reports it cannot merge the LoRA.
 

@@ -4,6 +4,9 @@ The H3 presentation is not chat-templated: token ids are the raw prompt text wit
 conditioning is the unnormalized hidden state after layer 50 (the checkpoint is truncated there and has no final
 norm). With pictures each one comes first as "<Picture i>: " + a vision block, then the prompt. Every text segment
 is tokenized on its own, as ComfyUI does.
+
+A Molmo2 text encoder reads text only: each picture leaves its label in the prompt and no vision block, as in
+ComfyUI-Molmo2-H3 (the picture itself still reaches the DiT as a latent).
 """
 
 import torch
@@ -50,6 +53,10 @@ class MiniMaxH3TextEngine:
         # vision block ranges of the last encoded prompt; the pictures come first, so the prompt and the negative
         # prompt share them
         self.vision_spans: list[tuple[int, int]] = []
+        # whether the encoder takes the pictures themselves, and for one that does not, how many tokens their labels
+        # put in front of the last encoded prompt
+        self.sees_pictures: bool = getattr(text_encoder, "sees_pictures", True)
+        self.label_tokens = 0
 
     @property
     def emphasis(self) -> "emphasis.Emphasis":
@@ -68,6 +75,7 @@ class MiniMaxH3TextEngine:
         zs = []
         cache = {}
         self.vision_spans = []
+        self.label_tokens = 0
         for line in texts:
             if line not in cache:
                 z = self.text_encoder.encode_token_weights(self.tokens(line, images, picture_label))[0]
@@ -94,7 +102,10 @@ class MiniMaxH3TextEngine:
 
         for i, image in enumerate(images):
             add_text(picture_label % (i + 1))
-            embed = {"type": "image", "data": image, "original_type": "image"}
-            entries.extend([(VISION_START, 1.0), (embed, 1.0), (VISION_END, 1.0)])
+            if self.sees_pictures:
+                embed = {"type": "image", "data": image, "original_type": "image"}
+                entries.extend([(VISION_START, 1.0), (embed, 1.0), (VISION_END, 1.0)])
+        if images and not self.sees_pictures:
+            self.label_tokens = len(entries)
         add_text(text)
         return [entries or [(PAD, 1.0)]]

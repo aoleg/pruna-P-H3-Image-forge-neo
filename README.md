@@ -23,6 +23,7 @@ An extension for [Stable Diffusion WebUI Forge Neo](https://github.com/Haoming02
 
 - **MiniMax-H3-Image**, MiniMax's image model: text-to-image and edits with up to 16 pictures, 4 to 20 MP, in 6 steps with no CFG, on MiniMax's own sigma grid with a sampler made for it. Select its checkpoint, the H3 text encoder and its VAE, and pick the `h3image` UI preset.
 - **P-H3-Image's text encoder and VAE with MiniMax-H3-Image** (experimental): the text encoder takes 3.6 to 9.1 GB in place of 27 GB; the VAE decodes the same latents with cleaner fine texture. Select either like any other module.
+- **Molmo2-8B as the text encoder of MiniMax-H3-Image** (experimental): 7.2 or 9.3 GB in INT8, behind a community projection file that turns its states into the conditioning H3 reads.
 - **P-H3-Image text-to-image** at 8 MP in 8 steps, no CFG, with Pruna's own schedule: select the P-H3-Image checkpoint, text encoder and VAE, pick the `ph3` UI preset and generate.
 - **P-H3-Image edits** in img2img: the input image is `<Picture 1>`, the ImageStitch Integrated gallery holds up to 7 references, and the prompt names them.
 - **Forge's own machinery**: its loader, samplers, memory management, quantized formats (int8, w4a8, w6a8, fp8, GGUF) and LoRA handling. Nothing is installed into Forge's Python environment.
@@ -53,6 +54,17 @@ The checkpoint asks for comfy-kitchen's INT8 attention, which ComfyUI then uses;
 The DiT block runs on comfy-kitchen's fused kernels, as Forge Neo's FIBO 2 and MOSS-Image ports do: each modulated RMSNorm is one `rms_adaln` pass with the norm weight folded into the scale, and SwiGLU is folded into the `fc2` INT8 ConvRot matmul. The q/k norms with RoPE and the gated residuals were fused already. This needs CUDA and a bf16 or float32 compute dtype, and a layer under an on-the-fly LoRA keeps its own path. The gain is small, because attention and the INT8 matmuls take over 90% of a block at 16 MP. On an RTX 5090 with random INT8 weights, a 16 MP block took 47.4 ms before and 45.1 ms after with `--use-ck-attention`, and 68.3 ms before and 66.1 ms after without it. **Settings → MiniMax H3 → [H3] Fused kernels** (on by default) turns it off for comparisons, and the console names the active path.
 
 **Experimental:** P-H3-Image's much smaller text encoder (`p-h3-image_text_encoder_*`, 3.6 to 9.1 GB) is accepted in place of the 32B one. Pruna distilled it to stand in for the H3 encoder, and there are reports that MiniMax-H3-Image follows it, but the checkpoint was not trained with it. The console, the panel and the infotext mark such a generation as experimental. Sampling and sizes stay MiniMax-H3-Image's.
+
+**Experimental:** Molmo2-8B is accepted in place of the 32B text encoder too. Molmo2's language model is Qwen3-8B, and H3 cannot read its states as they are: a separate **projection** file converts the 4096-wide state after layer 24 into the 5120-wide conditioning the 32B encoder gives for the same prompt. You need both files:
+
+| Part | File | Size |
+| --- | --- | ---: |
+| Text encoder | `molmo2_8b_int8_convrot.safetensors` from [Alissonerdx/Molmo2-8B-Minimax-H3](https://huggingface.co/Alissonerdx/Molmo2-8B-Minimax-H3) (all 36 layers), or the copy cut after layer 25 in `int8-l25` of [KalponicStudio/Molmo2-8B-H3Encoder-Ojon](https://huggingface.co/KalponicStudio/Molmo2-8B-H3Encoder-Ojon) | 9.3 / 7.2 GB |
+| Projection | `projections/molmo2-8b-h3-tap24-phaseb-pilot.safetensors` from the first repository | 0.3 GB |
+
+Put the projection in the same folder as the text encoder and select the text encoder under **VAE / Text Encoder**: the extension finds the projection by its tensors, whatever either file is called. If the folder holds more than one projection, select the one to use next to the text encoder. Only the first 24 layers run, so both text encoder files give exactly the same conditioning, and the smaller one loses nothing. The encoder takes 7.3 GB of VRAM against 27 GB and loads in about 2 seconds against 20.
+
+The projection is a fit, not the 32B encoder: its author calls it a pilot. On three test prompts the projected tokens had a mean cosine of 0.82 to 0.90 with the 32B encoder's, and the first token matched exactly. Expect a different picture from the same seed. Molmo2 reads text only here: in an edit, each picture still reaches the model as a latent, but the text encoder gets its `Picture 1:` label and not the picture. The Q6_K GGUF of the second repository is for stable-diffusion.cpp and is not accepted.
 
 **Experimental:** P-H3-Image's VAE (`p-h3-image_vae_*`) is accepted in place of `minimax_h3_image_vae_fp16`, with either text encoder. The two VAEs share the H3 encoder and latent statistics and differ only in the decoder, so the P-H3-Image VAE reads the checkpoint's latents as they are. On the same latent it draws fine texture more cleanly: frost, fur and foliage come out as distinct detail where MiniMax's VAE leaves jagged, pixel-level edges. Composition and colour do not change (the P-H3-Image VAE is about one level darker), and faces look almost the same. It is 3.1 GB in INT8 or 5.6 GB in bf16 against 1.2 GB, and it is marked as experimental like the text encoder.
 
@@ -244,6 +256,7 @@ Off, img2img is Forge's own with either model: the input image is encoded, noise
 ## Known unknowns
 
 - MiniMax-H3-Image with P-H3-Image's text encoder is an experiment: one same-seed comparison gave a similar composition with different small details, and all the schedule tests above used it.
+- MiniMax-H3-Image with Molmo2-8B has been checked as far as the conditioning: both files load and encode on an RTX 5090, and the numbers above compare it with the 32B encoder. No picture has been generated with it yet.
 - MiniMax-H3-Image runs at up to 16 MP, with either text encoder and either image VAE. Its reference recipe (Euler, Simple, 6 steps) is clean at 16 MP and leaves speckle below about 9 MP, in ComfyUI too; the H3-Image LCM sampler avoids it at any size. It has not been tried for edits.
 - The working-memory reservation (192 KiB per token plus 1 GiB) comes from one measured run, MiniMax-H3-Image with the INT8 DiT on a 32 GB card, which used about 150 KiB per token. Edits with reference pictures and P-H3-Image have not been measured. The console prints the measured figure on the first step of every generation.
 - The stock MiniMax H3 checkpoint with Pruna's LoRA has not been run yet.
@@ -260,8 +273,9 @@ Off, img2img is Forge's own with either model: the input image is encoded, noise
 - **[Kijai](https://huggingface.co/Kijai)**: the W4A8 checkpoints
 - **[madebyollin](https://github.com/madebyollin/taehv)**: taeh3, the TAESD live preview decoder (MIT)
 - **[Merserk](https://huggingface.co/Merserk/MiniMax-H3-INT4-ConvRot)**: the INT4 text encoder
+- **[Molmo2](https://huggingface.co/allenai/Molmo2-8B)** by the Allen Institute for AI; **[Alisson Anjos](https://github.com/alisson-anjos/ComfyUI-Molmo2-H3)**: its INT8 ConvRot package, the H3 projection and the ComfyUI node this port follows (Apache 2.0); **[Kalponic Studio](https://huggingface.co/KalponicStudio/Molmo2-8B-H3Encoder-Ojon)**: the cut-down copy; **[ClipProj](https://github.com/nicolab28/ComfyUI-ClipProj)** by nicolab28: the projection format (MIT)
 - **[unsloth](https://huggingface.co/unsloth/MiniMax-H3-GGUF)**: GGUF checkpoints
 
 ## License
 
-AGPL-3.0, see [LICENSE](LICENSE). The model weights have their own terms: MiniMax-H3-Image is under the MiniMax-H3-Image Community License (separate authorization above a revenue threshold or for hosted services); P-H3-Image and MiniMax H3 are under the MiniMax H3 Community License, which excludes some regions and requires "Powered by MiniMax H3" on products built with them; the Qwen3-VL parts of P-H3-Image's text encoder are Apache 2.0.
+AGPL-3.0, see [LICENSE](LICENSE). The model weights have their own terms: MiniMax-H3-Image is under the MiniMax-H3-Image Community License (separate authorization above a revenue threshold or for hosted services); P-H3-Image and MiniMax H3 are under the MiniMax H3 Community License, which excludes some regions and requires "Powered by MiniMax H3" on products built with them; the Qwen3-VL parts of P-H3-Image's text encoder are Apache 2.0, and so is Molmo2.

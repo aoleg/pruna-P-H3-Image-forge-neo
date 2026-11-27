@@ -20,27 +20,31 @@ from backend.state_dict import load_state_dict
 from huggingface_guess import detection, model_list
 from transformers.modeling_utils import no_init_weights
 
-from . import cuda_errors, filebacked, gguf_vision, model, release, taeh3, vae
+from .. import models
+from . import cuda_errors, filebacked, gguf_vision, model, molmo, release, taeh3, vae
 from .engine import MiniMaxH3Engine
 from .image_vae import H3ImageVAE, MiniMaxH3ImageVAE, PH3ImageVAE
 from .islands import floating_dtype, fp32_islands, restore_fp32
-from .text_encoder import PH3ImageQwen3VL, Qwen3VL32B
+from .text_encoder import Molmo2H3, PH3ImageQwen3VL, Qwen3VL32B
 from .transformer import MiniMaxH3Model
 
 logger = logging.getLogger("forge_h3")
 
 # the vision tower marks a Qwen3-VL file (Comfy-Org's files start at "visual.", Pruna's at "model.visual."); H3's
-# 32B encoder is truncated after layer 50, P-H3-Image's 4B one carries Pruna's text connector
+# 32B encoder is truncated after layer 50, P-H3-Image's 4B one carries Pruna's text connector. Molmo2 has its own
+# tensor names (molmo.py)
 TE_VISION_KEY = "visual.deepstack_merger_list.0.norm.weight"
 TE_32B_KEYS = ("model.layers.49.self_attn.q_proj.weight", "model.language_model.layers.49.self_attn.q_proj.weight")
 TE_CONNECTOR_PREFIX = "text_connector."
 TE_PREFIX = "qwen3vl_32b.transformer."
 
-MISSING_TE = ("MiniMax H3 needs its text encoder: select a qwen3vl_32b_minimax_h3 or a p-h3-image_text_encoder file "
-              "under VAE / Text Encoder")
+MISSING_TE = ("MiniMax H3 needs its text encoder: select a qwen3vl_32b_minimax_h3, a p-h3-image_text_encoder or a "
+              "Molmo2 file under VAE / Text Encoder")
 
 _applied = False
 _sampling_h3 = False
+# the text encoder file of the model being loaded: a Molmo2 file's projection is looked for next to it
+_text_encoder_path = None
 
 
 @contextlib.contextmanager
@@ -82,6 +86,8 @@ def _file_dtype_kept(state_dict: dict):
 
 def text_encoder_class(asd: dict):
     """The encoder class a text encoder state dict needs, None for any other file."""
+    if models.is_molmo(asd):
+        return Molmo2H3
     if not any(k.endswith(TE_VISION_KEY) for k in asd):
         return None
     if any(k.startswith(TE_CONNECTOR_PREFIX) for k in asd):
@@ -141,8 +147,18 @@ def _hook_replace_state_dict() -> None:
         guess = kwargs["guess"] if "guess" in kwargs else (args[-2] if len(args) >= 2 else None)
         if not isinstance(guess, model.MiniMaxH3):
             return original(sd, asd, *args, **kwargs)
-        if _is_h3_text_encoder(asd):
-            _replace(sd, f"{guess.text_encoder_key_prefix[0]}{TE_PREFIX}", asd)
+        prefix = f"{guess.text_encoder_key_prefix[0]}{TE_PREFIX}"
+        if models.is_projection(asd):
+            # a Molmo2 projection rides inside the text encoder's state dict, whichever of the two comes first; its
+            # tap is in the file's metadata, which the newer signature passes third from the end
+            metadata = kwargs.get("metadata", args[-3] if len(args) >= 3 else None)
+            _replace(sd, prefix + molmo.PROJECTION_PREFIX, molmo.with_tap(asd, metadata))
+        elif _is_h3_text_encoder(asd):
+            global _text_encoder_path
+            projection = {k: v for k, v in sd.items() if k.startswith(prefix + molmo.PROJECTION_PREFIX)}
+            _replace(sd, prefix, asd)
+            sd.update(projection)
+            _text_encoder_path = kwargs.get("path", args[-1] if args else None)
         elif vae.is_h3_vae(asd):
             _replace(sd, guess.vae_key_prefix[0], vae.with_latent_stats(asd))
         else:
@@ -186,6 +202,46 @@ def _file_backed(name: str, module, storages: set[int]) -> None:
     print(f"[MiniMax H3] {name}: {backed / 2**30:.1f} of {total / 2**30:.1f} GiB stay file-backed in system RAM")
 
 
+def _nearby_projection() -> dict:
+    """The projection found next to the Molmo2 file being loaded (models.find_projection), for a set that was
+    selected without one."""
+    found = models.find_projection(_text_encoder_path) if _text_encoder_path else None
+    if found is None:
+        raise ValueError(models.MISSING_PROJECTION)
+    from backend.utils import load_torch_file
+
+    tensors, metadata = load_torch_file(str(found.path), return_metadata=True)
+    print(f"[MiniMax H3] Molmo2 projection: {found.path.name}, found next to the text encoder")
+    return molmo.with_tap(tensors, metadata)
+
+
+def _load_molmo(load, guess, state_dict: dict):
+    """Molmo2 on Forge Neo's Qwen3-8B: the file's layers up to the one the projection reads, renamed and split
+    (molmo.convert), then the projection behind them. load(state_dict, cls) is Forge's own Qwen3 branch."""
+    own, projection = molmo.split_projection(state_dict)
+    if not projection:
+        projection = _nearby_projection()
+    tap = int(projection.pop(molmo.PROJECTION_TAP, models.DEFAULT_TAP))
+    adapter = molmo.Projection(projection)
+    width = own[models.MOLMO_EMBEDDING].shape[1]
+    if adapter.in_features != width:
+        raise ValueError(f"[MiniMax H3] the Molmo2 projection takes {adapter.in_features}-wide states, the text "
+                         f"encoder gives {width}-wide ones")
+    text_dim = (getattr(guess, "unet_config", None) or {}).get("text_dim")
+    if text_dim and adapter.out_features != text_dim:
+        raise ValueError(f"[MiniMax H3] the Molmo2 projection gives {adapter.out_features}-wide conditioning, the "
+                         f"checkpoint reads {text_dim}")
+    layers = models.molmo_layers(own)
+    converted = molmo.convert(own, layers=tap)
+    storages = filebacked.file_storages(converted)
+    text_encoder = load(converted, functools.partial(Molmo2H3, layers=tap))
+    text_encoder.projection = adapter
+    _file_backed("text encoder", text_encoder, storages)
+    print(f"[MiniMax H3] Molmo2 text encoder: {tap} of the file's {layers} layers, projected from {width} to "
+          f"{adapter.out_features}")
+    return text_encoder
+
+
 def _hook_components() -> None:
     original = loader.load_huggingface_component
 
@@ -213,6 +269,15 @@ def _hook_components() -> None:
             cls = text_encoder_class(state_dict)
             if cls is None:
                 raise ValueError(MISSING_TE)
+            if cls is Molmo2H3:
+                def load(converted, encoder):
+                    with _swapped(llama, "Qwen3VL", encoder), _file_dtype_kept(converted):
+                        return original(guess, component_name, lib_name, cls_name, repo_path, converted)
+
+                return _load_molmo(load, guess, state_dict)
+            # a Molmo2 projection selected next to another encoder has nothing to project (models.resolve_components
+            # says so before the generation starts)
+            state_dict, _ = molmo.split_projection(state_dict)
             gguf = gguf_vision.is_gguf(state_dict)
             if gguf:
                 from backend.loader_gguf import dequantize

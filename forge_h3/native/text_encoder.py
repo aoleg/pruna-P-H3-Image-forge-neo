@@ -10,6 +10,9 @@ replaced by a learned sink (ComfyUI comfy/text_encoders/minimax.py PH3ImageQwen3
 
 With pictures both run what Forge Neo's Qwen3VL leaves out, interleaved M-RoPE and the DeepStack visual features
 (from the Qwen-Image 2.1 extension, where the same Qwen3-VL family is used at 8B).
+
+Molmo2-8B: a Qwen3-8B language model on Forge Neo's own config, read after the layer its projection file names; the
+projection gives the 5120-wide conditioning of the 32B encoder (molmo.py). Text only.
 """
 
 from dataclasses import asdict, dataclass
@@ -17,9 +20,10 @@ from dataclasses import asdict, dataclass
 import torch
 import torch.nn as nn
 from backend.nn.llm import llama, qwen35
-from backend.nn.llm.llama import Llama2_, Qwen3VL, Qwen3VL_4BConfig
+from backend.nn.llm.llama import Llama2_, Qwen3_8BConfig, Qwen3VL, Qwen3VL_4BConfig
 from backend.nn.llm.qwen35 import Qwen3VLVisionModel
 
+from ..models import DEFAULT_TAP
 from ..profiles import PH3_IMAGE_HIDDEN_STATES
 
 VISION_KEYS = ("hidden_size", "intermediate_size", "depth", "num_heads", "num_position_embeddings", "deepstack_visual_indexes")
@@ -180,3 +184,33 @@ class PH3ImageQwen3VL(_H3Qwen3VL):
         if hidden_states is None or hidden_states.ndim != 4:
             raise ValueError("[MiniMax H3] the P-H3-Image text encoder needs its five hidden states")
         return x, self.text_connector(hidden_states)
+
+
+@dataclass
+class Molmo2TextConfig(Qwen3_8BConfig):
+    # the projection reads a state inside the stack, never the normalized last one
+    final_norm: bool = False
+
+
+class Molmo2H3(nn.Module):
+    """Molmo2-8B's language model up to the layer its H3 projection reads, and the projection behind it (attached by
+    the loader, patches._load_molmo). Forge's clip wrapper asks for the last state and gets the conditioning."""
+
+    # the prompt's pictures reach H3 as latents only: the projection is fitted to text (the reference's "phase A")
+    sees_pictures = False
+
+    def __init__(self, config_dict: dict | None = None, layers: int = DEFAULT_TAP, **kwargs):
+        # Forge Neo passes the bundled text encoder config and a model_type; the size is Qwen3-8B's whatever they say
+        super().__init__()
+        self.num_layers = layers
+        self.model = Llama2_(Molmo2TextConfig(num_hidden_layers=layers))
+        self.projection = None
+
+    def get_input_embeddings(self):
+        return self.model.embed_tokens
+
+    def forward(self, x, attention_mask=None, embeds=None, num_tokens=None, intermediate_output=None, final_layer_norm_intermediate=True, dtype=None, embeds_info=[], **kwargs):
+        if self.projection is None:
+            raise ValueError("[MiniMax H3] the Molmo2 text encoder has no projection")
+        hidden, _ = self.model(x, attention_mask=attention_mask, embeds=embeds, num_tokens=num_tokens, dtype=dtype)
+        return self.projection(hidden), None

@@ -17,9 +17,9 @@ import torch.nn as nn
 
 def h3_module_types() -> tuple[type, ...]:
     from .image_vae import H3ImageVAE
-    from .text_encoder import PH3ImageQwen3VL, Qwen3VL32B
+    from .text_encoder import Molmo2H3, PH3ImageQwen3VL, Qwen3VL32B
     from .transformer import MiniMaxH3Model
-    return (MiniMaxH3Model, Qwen3VL32B, PH3ImageQwen3VL, H3ImageVAE)
+    return (MiniMaxH3Model, Qwen3VL32B, PH3ImageQwen3VL, Molmo2H3, H3ImageVAE)
 
 
 def is_h3_module(module, types: tuple[type, ...]) -> bool:
