@@ -226,6 +226,9 @@ def process(p, blank=False, blank_from=blank_reference.DEFAULT_START, blank_to=b
         # a black <Picture 1>, sized as the model's edit sizes any picture (blank_reference.py)
         refs, vision = pictures.edit_inputs(profile, [blank_reference.blank_picture()], p.width, p.height)
         p.extra_generation_params[blank_reference.INFOTEXT] = window.label()
+    elif not refs and profile.name == pictures.H3_IMAGE_PROFILE:
+        # recorded off too, so pasting this picture's infotext unticks a box ticked by default (ui-config.json)
+        p.extra_generation_params[blank_reference.INFOTEXT] = blank_reference.OFF
     # Forge caches the conditioning by prompt, which knows nothing of the pictures before it
     if refs or engine.condition_images():
         p.clear_prompt_cache()

@@ -26,6 +26,8 @@ SLACK = 0.5
 DEFAULT_START = 33.0
 DEFAULT_END = 100.0
 INFOTEXT = "H3 Blank reference"
+# the infotext value of a MiniMax-H3-Image text-to-image generation made with the box off
+OFF = "off"
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,18 @@ def parse(text) -> Window | None:
         return window(True, start, end)
     except ValueError:
         return None
+
+
+def pasted(text) -> tuple[bool, Window | None] | None:
+    """What a pasted infotext says about the box: (True, window) for a range, (False, None) for "off", None when it says
+    nothing (no entry, as in pictures made before the setting existed or by another model, or an unreadable one), so
+    the panel keeps what it shows."""
+    if text is None:
+        return None
+    if str(text).strip().lower() == OFF:
+        return False, None
+    win = parse(text)
+    return None if win is None else (True, win)
 
 
 def thresholds(win: Window, percent_to_sigma) -> tuple[float, float]:

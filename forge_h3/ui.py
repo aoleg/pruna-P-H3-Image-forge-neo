@@ -67,6 +67,9 @@ class Panel:
             if _in_blocks():
                 self.blank.change(self.show_blank, inputs=[self.blank], outputs=self.blank_controls, queue=False,
                                   show_progress=False)
+                # a box ticked by ui-config.json starts ticked without a change event: show its sliders on page load
+                gr.context.Context.root_block.load(self.show_blank, inputs=[self.blank], outputs=self.blank_controls,
+                                                   queue=False, show_progress=False)
         self.bound = False
         self.attempts = []
         PANELS.append(self)
@@ -82,13 +85,19 @@ class Panel:
 
     @property
     def infotext_fields(self):
-        # a pasted infotext with "H3 Blank reference: 33-100%" ticks the box and sets the sliders
-        def bound(d, index, default):
-            window = blank_reference.parse(d.get(blank_reference.INFOTEXT))
-            return default if window is None else (window.start, window.end)[index]
-        return [(self.blank, lambda d: blank_reference.parse(d.get(blank_reference.INFOTEXT)) is not None),
-                (self.blank_from, lambda d: bound(d, 0, blank_reference.DEFAULT_START)),
-                (self.blank_to, lambda d: bound(d, 1, blank_reference.DEFAULT_END))]
+        # "H3 Blank reference: 33-100%" ticks the box and sets the sliders, "off" unticks it, and an infotext without the
+        # entry (older pictures, other models) leaves them as they are: None makes Forge skip the field
+        def state(d):
+            return blank_reference.pasted(d.get(blank_reference.INFOTEXT))
+
+        def enabled(d):
+            pasted = state(d)
+            return None if pasted is None else pasted[0]
+
+        def bound(d, index):
+            pasted = state(d)
+            return None if pasted is None or pasted[1] is None else (pasted[1].start, pasted[1].end)[index]
+        return [(self.blank, enabled), (self.blank_from, lambda d: bound(d, 0)), (self.blank_to, lambda d: bound(d, 1))]
 
     @property
     def needed(self):
