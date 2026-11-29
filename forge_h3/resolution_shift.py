@@ -5,7 +5,8 @@ MiniMax's grid is a time-shifted curve: logit(sigma) = ln 3 + 1.42 logit(t) at t
 shift 3 with a steeper slope. A flow shift multiplies the odds sigma / (1 - sigma) of every point by one factor, so a
 resolution shift is a factor on the odds of the grid, (tokens / 16 MP tokens) ** strength: below 16 MP it lowers every
 sigma, above it raises them. Strength 0.5 is SD3's rule (shift in proportion to the square root of the pixel count);
-0 keeps MiniMax's fixed grid.
+0 keeps MiniMax's fixed grid. A negative strength turns the rule round: below 16 MP every sigma rises, which is the
+direction of the community H3-Image Sigma Fix (a fixed shift of 1.75 at 2048x2048; -0.4 gives 1.74 there).
 """
 
 # 16 MP (4096x4096), the size the checkpoint is best at: a 16x VAE and 2x2 patches make one token of 32x32 pixels

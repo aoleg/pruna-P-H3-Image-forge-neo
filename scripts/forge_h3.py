@@ -79,11 +79,11 @@ def settings():
                                  "grit; from 16 MP, 3/4 gives 9 MP, 2/3 gives 7 MP, 1/2 gives 4 MP"))
     shared.opts.add_option(integration.RESOLUTION_SHIFT_SETTING,
                            shared.OptionInfo(0.0, "[H3] Resolution shift", gr.Slider,
-                                             {"minimum": 0.0, "maximum": 1.0, "step": 0.05}, section=section)
-                           .info("experimental, MiniMax-H3-Image only: moves its sigma grid with the picture size, "
-                                 "lower below 16 MP and higher above, as Krea 2 and Flux move their shift; 0 keeps "
-                                 "MiniMax's fixed grid, 0.5 is SD3's rule (at 4 MP the shift halves); no gain on the "
-                                 "stock checkpoint in tests, more grit with Euler at 4 MP"))
+                                             {"minimum": -1.0, "maximum": 1.0, "step": 0.05}, section=section)
+                           .info("experimental, MiniMax-H3-Image only: moves its sigma grid with the picture size; "
+                                 "0 keeps MiniMax's fixed grid. Above 0 the grid drops below 16 MP, as Krea 2 and Flux "
+                                 "move their shift (0.5 is SD3's rule; no gain in tests, more grit with Euler at 4 MP). "
+                                 "Below 0 it rises below 16 MP (-0.4 gives x1.74 at 4 MP, x1.28 at 9 MP); untested"))
     # forge_h3/native/kernels.py FUSED_SETTING; named here so settings never import the native backend
     shared.opts.add_option("h3_fused_kernels",
                            shared.OptionInfo(True, "[H3] Fused kernels", section=section)

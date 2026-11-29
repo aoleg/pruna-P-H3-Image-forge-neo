@@ -199,10 +199,13 @@ Every Forge schedule is mapped onto the sigma grid stored in the checkpoint, and
 
 ### Resolution shift (experimental)
 
-MiniMax's six-point grid is a shifted flow curve: logit(σ) = ln 3 + 1.42·logit(t), within 0.02, so it is shift 3 with a steeper slope, used at every picture size. Krea 2, Flux and SD3 lower their shift for smaller pictures. **Settings → MiniMax H3 → [H3] Resolution shift** does the same for MiniMax-H3-Image: it multiplies the odds σ/(1 − σ) of each grid sigma by (tokens / tokens at 16 MP) ^ strength, where one token is 32×32 pixels. At 16 MP nothing changes. Below 16 MP every sigma drops, and above 16 MP every sigma rises. Strength 0.5 is SD3's rule, which halves the shift at 4 MP, and 0 (the default) keeps MiniMax's fixed grid.
+MiniMax's six-point grid is a shifted flow curve: logit(σ) = ln 3 + 1.42·logit(t), within 0.02, so it is shift 3 with a steeper slope, used at every picture size. Krea 2, Flux and SD3 lower their shift for smaller pictures. **Settings → MiniMax H3 → [H3] Resolution shift** does the same for MiniMax-H3-Image: it multiplies the odds σ/(1 − σ) of each grid sigma by (tokens / tokens at 16 MP) ^ strength, where one token is 32×32 pixels. At 16 MP nothing changes. Below 16 MP every sigma drops, and above 16 MP every sigma rises. Strength 0.5 is SD3's rule, which halves the shift at 4 MP, and 0 (the default) keeps MiniMax's fixed grid. A negative strength (down to −1) turns the rule round: below 16 MP every sigma rises, and above 16 MP every sigma drops.
 
 | Strength | Factor at 4 MP | Grid at 4 MP (2048×2048) |
 | --- | ---: | --- |
+| −0.5 | ×2.00 | 0.983, 0.940, 0.857, 0.695, 0.377 |
+| −0.4 | ×1.74 | 0.981, 0.932, 0.839, 0.665, 0.345 |
+| −0.25 | ×1.41 | 0.977, 0.918, 0.809, 0.617, 0.299 |
 | 0 | ×1 | 0.968, 0.888, 0.750, 0.533, 0.232 |
 | 0.25 | ×0.71 | 0.955, 0.848, 0.680, 0.446, 0.176 |
 | 0.5 | ×0.50 | 0.937, 0.798, 0.600, 0.363, 0.131 |
@@ -210,6 +213,8 @@ MiniMax's six-point grid is a shifted flow curve: logit(σ) = ln 3 + 1.42·logit
 Forge's schedules land on the moved grid as they land on the stock one, so Simple at 6 steps gives the six moved sigmas, and each output head still runs at its own step. The four H3 schedules move by the same factor. The infotext records the setting as "H3 Resolution shift".
 
 **Result on the stock checkpoint: no gain, so leave it at 0.** I tested it on an RTX 5090 with the INT8 checkpoint, comparing same-seed pictures at strengths 0, 0.25 and 0.5 (and 1 once). At 9 MP (3008×3008), four seeds with H3-Image LCM and one scene each with Euler and Euler a changed by 3% or less in flat-area noise and fine texture. At 4 MP (2048×2048) the moved grid ends lower, and Euler and Euler a turn that into grit: noise in flat areas rose by 13 to 28% at 0.5, and strength 1 was worse still. With H3-Image LCM at 4 MP the result was mixed: slightly less flat-area noise and slightly more 2 to 8 px texture. The hatched fur and crunchy beards of the stock checkpoint at 4 MP stayed at every strength. At 4 MP the first steps change, so the composition moves as well.
+
+**Negative strength: not tested yet.** The community [H3-Image Sigma Fix](https://github.com/Alex240z/H3-ImageSigmaFix) node for ComfyUI raises the grid by a fixed factor of 1.75 with each output head kept on its own step, which is the same move, and reports less crusty skin and fewer specks with Euler at 2048×2048. The positive-strength results above point the same way: a lower grid gave more grit at 4 MP. Euler is also clean at 16 MP on the stock grid, so a lift that shrinks to nothing at 16 MP fits better than a fixed one: −0.4 gives ×1.74 at 4 MP (the node's setting), ×1.48 at 6.4 MP, ×1.28 at 9 MP and ×1 at 16 MP. A higher grid also ends higher (0.345 at −0.4 and 4 MP), which suits Euler; with H3-Image LCM, whose picture is the clean estimate of the last step, a higher end may give a softer picture.
 
 ### Output scale
 

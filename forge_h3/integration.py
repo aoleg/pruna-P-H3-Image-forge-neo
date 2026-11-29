@@ -115,13 +115,14 @@ def output_scale() -> tuple[str, Fraction]:
 
 
 def resolution_shift() -> float:
-    """The [H3] Resolution shift setting: the strength of the grid's move with picture size, 0 (off) to 1."""
+    """The [H3] Resolution shift setting: the strength of the grid's move with picture size, -1 to 1 (0 is off).
+    Above 0 the grid drops below 16 MP (SD3's direction); below 0 it rises below 16 MP."""
     from modules import shared
     try:
         strength = float(getattr(shared.opts, RESOLUTION_SHIFT_SETTING, 0.0) or 0.0)
     except (TypeError, ValueError):
         return 0.0
-    return min(max(strength, 0.0), 1.0)
+    return min(max(strength, -1.0), 1.0)
 
 
 def validate_img2img(p, components, reference):
@@ -247,7 +248,7 @@ def process(p, blank=False, blank_from=blank_reference.DEFAULT_START, blank_to=b
             p.extra_generation_params[S_NOISE_END_INFOTEXT] = f"{last:g}"
     strength = resolution_shift()
     factor = odds_factor(p.width, p.height, strength)
-    if engine.set_resolution_shift(factor) and strength > 0:
+    if engine.set_resolution_shift(factor) and strength:
         p.extra_generation_params["H3 Resolution shift"] = f"{strength:g} (x{factor:.2f})"
     if request.references:
         p.extra_generation_params["H3 Edit pictures"] = request.references
