@@ -256,6 +256,8 @@ The two models take the pictures their own way, as their ComfyUI nodes do:
 
 Every reference adds its own tokens to the sequence: sixteen large pictures are a much longer run than one.
 
+With the stand-alone **Snapback** extension installed, an edit gets the pixels it did not change put back from `<Picture 1>` after the edit, so a chain of edits does not drift. It applies when `<Picture 1>` has the proportions of the output (within 2 %); with other proportions the model lays the picture out anew and the result is left as generated. The extension tells Snapback the size the VAE saw `<Picture 1>` at, which for MiniMax-H3-Image is often half the side of a 16 MP output, so that Snapback does not count detail the model never saw as a change.
+
 Off, img2img is Forge's own with either model: the input image is encoded, noised at Denoising strength and denoised on the profile's schedule. With MiniMax-H3-Image the schedules stop at sigma 0.42 or above, so even a low Denoising strength starts from a heavily noised picture: gentle refinement is not what this mode does.
 
 ## Known unknowns

@@ -184,6 +184,13 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
         self.forge_objects.unet.model.diffusion_model.pdd_sigmas = predictor.grid
         return True
 
+    def snapback_info(self, p, image):
+        """For the stand-alone Snapback extension: whether the picture just made is an edit, and what to restore it
+        from (forge_h3/snapback.py); None when it is not."""
+        from .. import snapback
+
+        return snapback.edit_info(p, image)
+
     def condition_images(self) -> list[torch.Tensor]:
         """The pictures the text encoder sees before the prompt as "<Picture i>" (ComfyUI's vision copies)."""
         return list(getattr(self, "vision_pictures", ()))
