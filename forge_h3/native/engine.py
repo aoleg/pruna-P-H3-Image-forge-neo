@@ -196,10 +196,12 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
         return list(getattr(self, "vision_pictures", ()))
 
     def set_shift(self, shift, *args, **kwargs):
-        # Forge Neo after d70373e also passes the size (width, height); H3's shift does not depend on it
+        # Forge Neo after d70373e also passes the size (width, height), which its own set_shift needs since the presets
+        # rewrite and returns the shift for the infotext; H3's shift does not depend on the size
         shift = float(shift) if shift and shift > 0 else SHIFT
-        super().set_shift(shift)
+        result = super().set_shift(shift, *args, **kwargs)
         self.shift = shift
+        return result
 
     def prepare(self, width: int, height: int, seed: int) -> tuple[int, ...]:
         """Start a generation: remember its shapes; returns the shape of the packed latent (without the batch)."""

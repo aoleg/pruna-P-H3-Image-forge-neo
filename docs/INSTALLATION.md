@@ -1,6 +1,6 @@
 # Installation and troubleshooting
 
-Version 0.21.1. The H3 architecture runs on Forge Neo's own loader, samplers and memory management; the extension installs no Python package. See the [README](../README.md) for the short version.
+Version 0.21.2. The H3 architecture runs on Forge Neo's own loader, samplers and memory management; the extension installs no Python package. See the [README](../README.md) for the short version.
 
 ## Requirements
 
@@ -18,7 +18,7 @@ Version 0.21.1. The H3 architecture runs on Forge Neo's own loader, samplers and
 
 ### Coming from minimax-h3-forge-neo
 
-The video extension and this one register the same model family: keep one of them installed. The video VAE, the audio VAE, FFmpeg and the `H3 FFmpeg executable` setting are no longer used. The `h3` UI preset is gone since 0.10.0 (MiniMax H3 with its own 32B text encoder is not run as a still-image model); the presets are `h3image` and `ph3`.
+The video extension and this one register the same model family: keep one of them installed. The video VAE, the audio VAE, FFmpeg and the `H3 FFmpeg executable` setting are no longer used. The `h3` UI preset is gone since 0.10.0 (MiniMax H3 with its own 32B text encoder is not run as a still-image model); the presets are MiniMax-H3-Image and P-H3-Image (`h3image` and `ph3` before Forge Neo's preset rewrite of December 2026).
 
 ## Model files
 
@@ -68,7 +68,7 @@ Files are recognized by their tensor layout, not by their name.
 
 ## Selecting the components
 
-1. Pick the UI preset: **h3image** for MiniMax-H3-Image (the **H3-Image LCM** sampler, Simple, 6 steps by default; MiniMax's reference is Euler, Simple, 6 steps), **ph3** for P-H3-Image. If you used the h3image preset before 0.12.0, Forge may have saved its old sampler, schedule and steps: set them under **Settings → Presets → H3IMAGE**. For Euler and Heun, the schedules **H3-Image 8-step**, **8-step softer** and **6-step** are named for the step count they were tuned at and resample to any other count; see the README for what each is. The preset sets sampler, schedule, steps, CFG and Shift; selecting an H3 checkpoint also re-applies the profile's sampler, schedule and CFG, whatever preset is active.
+1. Pick the UI preset: **MiniMax-H3-Image** (the **H3-Image LCM** sampler, Simple, 6 steps by default; MiniMax's reference is Euler, Simple, 6 steps) or **P-H3-Image**. Change a preset's values in **Settings → Preset Editor**. Before Forge Neo's preset rewrite (December 2026) the presets were called **h3image** and **ph3**, and their values were under **Settings → Presets**. For Euler and Heun, the schedules **H3-Image 8-step**, **8-step softer** and **6-step** are named for the step count they were tuned at and resample to any other count; see the README for what each is. The preset sets sampler, schedule, steps, CFG and Shift; selecting an H3 checkpoint also re-applies the profile's sampler, schedule and CFG, whatever preset is active.
 2. Select the checkpoint in the checkpoint selector.
 3. Under **VAE / Text Encoder**, select the text encoder and the VAE, one of each (a Molmo2 text encoder takes its projection from its own folder, or select that file too). The **Components** part of the **MiniMax H3** panel lists what was recognized and which model it is.
 4. Set Width and Height: multiples of 32, at least 64. MiniMax-H3-Image works from 4 to 20 MP and is best around 16 MP (4096×4096, 4736×3552, 5024×3360, 5472×3072, 6272×2688). P-H3-Image renders best at about 8 MP (2912×2912 and the sizes in its README) and edits at about 4 MP.

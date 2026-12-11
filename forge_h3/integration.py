@@ -209,7 +209,7 @@ def process(p, blank=False, blank_from=blank_reference.DEFAULT_START, blank_to=b
         return
     if not getattr(p.sd_model, "is_h3", False):
         raise H3Error("Forge did not load the H3 model. Check the VAE / Text Encoder selection and the console.")
-    from modules import shared
+    from .native.presets import preset_values, selected_arch
 
     engine = p.sd_model
     profile = p.h3_components.profile
@@ -256,13 +256,14 @@ def process(p, blank=False, blank_from=blank_reference.DEFAULT_START, blank_to=b
     p.extra_generation_params["H3 Model"] = profile.label
     if p.h3_components.experimental:
         p.extra_generation_params["H3 Experimental"] = p.h3_components.experimental
-    if getattr(shared.opts, "forge_preset", None) != profile.name:
+    if selected_arch() != profile.name:
         # outside the profile's preset the slider is another model's Shift or Distilled CFG; keep the profile's own
         # shift (and infotext)
         p.distilled_cfg_scale = profile.shift
     elif getattr(p, "is_api", False) and p.distilled_cfg_scale == API_DEFAULT_DISTILLED_CFG:
         # an API request that leaves distilled_cfg_scale out gets Forge's Flux default; use the preset's Shift
-        p.distilled_cfg_scale = getattr(shared.opts, f"{profile.name}_t2i_dcfg", profile.shift)
+        shift = preset_values(profile, "t2i")[3]
+        p.distilled_cfg_scale = profile.shift if shift is None else shift
 
 
 def before_sampling(p, noise):

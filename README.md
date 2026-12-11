@@ -21,10 +21,10 @@ An extension for [Stable Diffusion WebUI Forge Neo](https://github.com/Haoming02
 
 ## What it does
 
-- **MiniMax-H3-Image**, MiniMax's image model: text-to-image and edits with up to 16 pictures, 4 to 20 MP, in 6 steps with no CFG, on MiniMax's own sigma grid with a sampler made for it. Select its checkpoint, the H3 text encoder and its VAE, and pick the `h3image` UI preset.
+- **MiniMax-H3-Image**, MiniMax's image model: text-to-image and edits with up to 16 pictures, 4 to 20 MP, in 6 steps with no CFG, on MiniMax's own sigma grid with a sampler made for it. Select its checkpoint, the H3 text encoder and its VAE, and pick the **MiniMax-H3-Image** UI preset.
 - **P-H3-Image's text encoder and VAE with MiniMax-H3-Image** (experimental): the text encoder takes 3.6 to 9.1 GB in place of 27 GB; the VAE decodes the same latents with cleaner fine texture. Select either like any other module.
 - **Molmo2-8B as the text encoder of MiniMax-H3-Image** (experimental): 7.2 or 9.3 GB in INT8, behind a community projection file that turns its states into the conditioning H3 reads.
-- **P-H3-Image text-to-image** at 8 MP in 8 steps, no CFG, with Pruna's own schedule: select the P-H3-Image checkpoint, text encoder and VAE, pick the `ph3` UI preset and generate.
+- **P-H3-Image text-to-image** at 8 MP in 8 steps, no CFG, with Pruna's own schedule: select the P-H3-Image checkpoint, text encoder and VAE, pick the **P-H3-Image** UI preset and generate.
 - **P-H3-Image edits** in img2img: the input image is `<Picture 1>`, the ImageStitch Integrated gallery holds up to 7 references, and the prompt names them.
 - **Forge's own machinery**: its loader, samplers, memory management, quantized formats (int8, w4a8, w6a8, fp8, GGUF) and LoRA handling. Nothing is installed into Forge's Python environment.
 
@@ -98,7 +98,7 @@ Up to 0.9.x an `h3` preset ran a MiniMax H3 video checkpoint with its own 32B te
 
 Selecting a checkpoint applies the matching profile's sampler, schedule and CFG, and the UI presets carry the rest:
 
-| | `h3image` preset: MiniMax-H3-Image | `ph3` preset: P-H3-Image |
+| | **MiniMax-H3-Image** preset | **P-H3-Image** preset |
 | --- | --- | --- |
 | Sampler, schedule | **H3-Image LCM**, Simple (MiniMax's grid) | Euler, **P-H3-Image** (Pruna's 8-step grid) |
 | Steps, CFG | 6, 1 | 8, 1 |

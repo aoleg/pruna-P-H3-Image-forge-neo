@@ -396,9 +396,21 @@ def _hook_taesd() -> None:
     processing.decode_first_stage = decode_first_stage
 
 
+def _register_presets() -> None:
+    try:
+        from . import presets
+
+        presets.register()
+    except Exception as e:
+        # the model still works without the presets: the panel applies each profile's sampler, schedule and CFG
+        logger.warning(f"[MiniMax H3] could not add the P-H3-Image and MiniMax-H3-Image UI presets: {e}")
+
+
 def apply() -> None:
     global _applied
     if _applied:
+        # Reload UI runs the script again after dropping every callback, the presets' among them
+        _register_presets()
         return
 
     _hook_detection()
@@ -438,13 +450,7 @@ def apply() -> None:
     except Exception as e:
         # the models still run on Forge's own schedules, none of which ends where theirs do
         logger.warning(f"[MiniMax H3] could not add the P-H3-Image and H3-Image schedules: {e}")
-    try:
-        from . import presets
-
-        presets.register()
-    except Exception as e:
-        # the model still works without the presets: the panel applies each profile's sampler, schedule and CFG
-        logger.warning(f"[MiniMax H3] could not add the ph3 and h3image UI presets: {e}")
+    _register_presets()
 
     _applied = True
     print(f"[MiniMax H3] native backend enabled (torch {torch.__version__}, {os.path.basename(model.CONFIG_DIR)})")

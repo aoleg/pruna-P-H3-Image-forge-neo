@@ -180,7 +180,7 @@ class Panel:
                 shift = f"Shift {profile.shift:g}, " if profile.shift_used else ""
                 status = (f"{profile.label} makes one still image per generation: {profile.sampler}, {profile.scheduler}, "
                           f"{profile.steps} steps, CFG {profile.cfg:g}, {shift}best at about {profile.size}x{profile.size} "
-                          f"(the {profile.name} UI preset).")
+                          f"(the {profile.label} UI preset).")
                 if profile is H3_IMAGE:
                     sampler, scheduler, steps = H3_IMAGE_REFERENCE
                     status += f" MiniMax's reference recipe is {sampler}, {scheduler}, {steps} steps."
@@ -199,15 +199,12 @@ class Panel:
 def preset_settings(tab, profile=H3_IMAGE):
     """The sampler, schedule and CFG saved for the profile's preset in Settings, which start from the profile's recipe
     (every Forge sampler and schedule works); a CFG of 0 there keeps the current one (None), as Forge's presets do."""
+    from .native.presets import preset_values
+
     kind = "i2i" if tab == "img2img" else "t2i"
-    try:
-        from modules import shared
-        opts = shared.opts
-    except (ImportError, AttributeError):
-        opts = None
-    sampler = getattr(opts, f"{profile.name}_{kind}_sampler", None) or profile.sampler
-    scheduler = getattr(opts, f"{profile.name}_{kind}_scheduler", None) or profile.scheduler
-    cfg = getattr(opts, f"{profile.name}_{kind}_cfg", None)
+    sampler, scheduler, cfg, _shift = preset_values(profile, kind)
+    sampler = sampler or profile.sampler
+    scheduler = scheduler or profile.scheduler
     if cfg is None:
         cfg = profile.cfg
     return sampler, scheduler, cfg if cfg > 0 else None
