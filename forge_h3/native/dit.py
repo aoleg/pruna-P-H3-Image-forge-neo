@@ -18,6 +18,9 @@ from . import kernels
 
 # modality tags of the adaLN rows: each timestep has three rows (video, text, audio)
 SEGMENT_TAG = {"text": 1, "video": 0, "audio": 2, "ref_img": 0}
+# the block MLP runs at most this many tokens at a time (as Forge Neo's own H3 port does): fc1's output is 28672 wide,
+# about 0.94 GB in bf16 for the 16400 tokens of a 16 MP picture in one pass, half that in two
+MLP_CHUNK_TOKENS = 8192
 
 
 class TimeEmbedder(nn.Module):
@@ -95,6 +98,18 @@ class MLP(nn.Module):
             return kernels.linear_swiglu(self.fc2, self.fc1(x))
         gate, up = self.fc1(x).chunk(2, dim=-1)
         return self.fc2(nn.functional.silu(gate).mul_(up))
+
+
+def mlp_in_chunks(mlp, h, fused=False):
+    """mlp(h) for h [S, hidden], at most MLP_CHUNK_TOKENS rows at a time, each chunk's output written over its rows
+    of h. h must be a fresh buffer nothing else reads (the block's modulated norm output). Rows are independent, so
+    the result is the same as one pass, up to the GEMM's own rounding for a different row count."""
+    tokens = h.shape[0]
+    if tokens <= MLP_CHUNK_TOKENS:
+        return mlp(h, fused=fused)
+    for part in h.tensor_split(math.ceil(tokens / MLP_CHUNK_TOKENS)):
+        part.copy_(mlp(part, fused=fused))
+    return h
 
 
 class AdalnProj(nn.Module):
@@ -184,7 +199,7 @@ class DiTBlock(nn.Module):
             h = kernels.modulated_norm(self.norm2, x, shift_mlp, scale_mlp, mod_segments)
         else:
             h = _mod_scale_shift(self.norm2(x), shift_mlp, scale_mlp, mod_segments)
-        return _mod_gate(x, gate_mlp, self.mlp(h, fused=fused), mod_segments)
+        return _mod_gate(x, gate_mlp, mlp_in_chunks(self.mlp, h, fused=fused), mod_segments)
 
 
 class FinalLayer(nn.Module):
