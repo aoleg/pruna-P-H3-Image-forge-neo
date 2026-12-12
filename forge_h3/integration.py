@@ -23,8 +23,11 @@ from .sampler import (
 
 # StableDiffusionProcessing.distilled_cfg_scale when a request does not set it
 API_DEFAULT_DISTILLED_CFG = 3.5
-# img2img Resize mode "Just resize (latent upscale)": it would interpolate the placeholder latent
+# img2img Resize mode "Just resize (latent upscale)": Forge interpolates the encoded input image to the output size,
+# which only the plain latent can take (the packed one has no image axes)
 LATENT_UPSCALE = 3
+# what a refusal that the plain latent lifts adds to its message
+PLAIN_HINT = "turn on Settings > MiniMax H3 > [H3] Plain latent for MiniMax-H3-Image"
 
 
 def checkpoint_info(value):
@@ -57,7 +60,13 @@ def module_paths(values):
     return result
 
 
-def validate_processing(p):
+def seed_resized(p) -> bool:
+    return getattr(p, "seed_resize_from_w", -1) > 0 and getattr(p, "seed_resize_from_h", -1) > 0
+
+
+def validate_processing(p, plain=False, edit=False):
+    """plain: the generation runs on the plain latent, where Forge's masks and seed tools work on an image latent;
+    edit: img2img is an H3 edit ([H3] Enable Reference on)."""
     if getattr(p, "batch_size", 1) != 1:
         raise H3Error("H3 generates one picture at a time: set Batch Size to 1 and use Batch Count.")
     if getattr(p, "enable_hr", False) or getattr(p, "txt2img_upscale", False):
@@ -65,10 +74,13 @@ def validate_processing(p):
     if getattr(p, "restore_faces", False):
         raise H3Error("Disable Restore faces for H3 generation.")
     if getattr(p, "image_mask", None) is not None:
-        raise H3Error("H3 inpainting is not implemented.")
-    if (getattr(p, "subseed_strength", 0) > 0 or getattr(p, "seed_resize_from_w", -1) > 0
-            or getattr(p, "seed_resize_from_h", -1) > 0):
-        raise H3Error("Disable variation seed and seed resize for H3.")
+        if not plain:
+            raise H3Error(f"H3 inpainting needs the plain latent: {PLAIN_HINT}, and turn off [H3] Enable Reference.")
+        if edit:
+            raise H3Error("A masked H3 edit is not implemented yet: turn off [H3] Enable Reference to inpaint with "
+                          "Forge's own img2img.")
+    if not plain and (getattr(p, "subseed_strength", 0) > 0 or seed_resized(p)):
+        raise H3Error(f"Variation seed and seed resize need the plain latent: {PLAIN_HINT}, or disable them.")
     # Scripts (X/Y/Z plot, Prompts from file and the like) are allowed: they run Forge's processing once per picture,
     # and each run passes the checks above
 
@@ -165,12 +177,17 @@ def _note_plain_not_applied(profile) -> None:
         print(f"[MiniMax H3] [H3] Plain latent is for MiniMax-H3-Image; {profile.label} keeps the packed latent")
 
 
-def validate_img2img(p, components, reference):
+def validate_img2img(p, components, reference, plain=False):
     if not getattr(p, "init_images", None):
         role = "<Picture 1>, the picture to edit" if reference else "the picture to start from"
         raise H3Error(f"Add an input image for H3 in img2img: it becomes {role}.")
     if getattr(p, "resize_mode", 0) == LATENT_UPSCALE:
-        raise H3Error("H3 does not take the latent upscale resize mode. Choose another Resize mode.")
+        if reference:
+            # an edit starts from noise: there is no input latent to upscale
+            raise H3Error("An H3 edit does not take the latent upscale resize mode. Choose another Resize mode.")
+        if not plain:
+            raise H3Error(f"The latent upscale resize mode needs the plain latent: {PLAIN_HINT}, or choose another "
+                          "Resize mode.")
 
 
 _precision_noted = False
@@ -208,7 +225,6 @@ def _before_process(p):
     if info is None:
         return
     from modules import processing, shared
-    validate_processing(p)
     overrides = getattr(p, "override_settings", {})
     components = resolve_components(info.filename, module_paths(overrides.get("forge_additional_modules", shared.opts.forge_additional_modules)))
     note_precision_flags(components)
@@ -222,10 +238,14 @@ def _before_process(p):
             p.h3_plain = True
         else:
             _note_plain_not_applied(profile)
+    img2img = isinstance(p, processing.StableDiffusionProcessingImg2Img)
+    reference = img2img and reference_mode(p)
+    validate_processing(p, plain=p.h3_plain, edit=reference)
     detail = ", plain latent" if p.h3_plain else ""
-    if isinstance(p, processing.StableDiffusionProcessingImg2Img):
-        reference = reference_mode(p)
-        validate_img2img(p, components, reference)
+    if getattr(p, "image_mask", None) is not None:
+        detail += ", inpainting"
+    if img2img:
+        validate_img2img(p, components, reference, plain=p.h3_plain)
         if reference:
             # the original pictures, sized for the VAE and for the text encoder as the model's ComfyUI node does
             images = pictures.collect(p, profile.max_pictures, profile.label)
@@ -352,9 +372,11 @@ def before_sampling(p, noise):
 
 
 def _before_plain_sampling(p, request, noise):
-    """The plain latent: Forge's own noise [B, 24, H/16, W/16] and its own RNG stay. Seeded noise has the same values
-    in either shape, so a picture matches its packed twin. Forge's noise has to fit the requested size: one made at
-    another latent factor (opt_f) would be generated at another size."""
+    """The plain latent: Forge's own noise [B, 24, H/16, W/16] and its own RNG stay, variation seeds included. Seeded
+    noise has the same values in either shape, so a picture matches its packed twin. Forge's noise has to fit the
+    requested size: one made at another latent factor (opt_f) would be generated at another size. Seed resize is
+    remade at H3's latent factor. Inpainting masks are Forge's own: it blends the encoded input image back in at every
+    step."""
     shape = p.sd_model.prepare(request.width, request.height, int(p.seeds[0]))
     if noise.ndim != 4 or tuple(noise.shape[1:]) != tuple(shape):
         error = H3Error(f"Forge made a {tuple(noise.shape)} latent for H3's plain latent, not [B, {shape[0]}, "
@@ -362,6 +384,14 @@ def _before_plain_sampling(p, request, noise):
                         "[H3] Plain latent and report this.")
         set_pending_error(error)
         raise error
+    if seed_resized(p):
+        # Forge's ImageRNG sizes the "resize seed from" noise as width // 8 and height // 8 (rng.py), an SD latent; H3's
+        # is 16x, and halving the sizes gives exactly width // 16 and height // 16 for any width and height
+        from modules import rng
+        p.rng = rng.ImageRNG(shape, p.seeds, subseeds=p.subseeds, subseed_strength=p.subseed_strength,
+                             seed_resize_from_h=int(p.seed_resize_from_h) // 2,
+                             seed_resize_from_w=int(p.seed_resize_from_w) // 2)
+        p.modified_noise = p.rng.next().to(device=noise.device, dtype=noise.dtype)
     if getattr(p, "init_latent", None) is not None:
         if getattr(p, "h3_standard_img2img", False):
             if tuple(p.init_latent.shape) != tuple(noise.shape):

@@ -21,7 +21,7 @@ from ..profiles import PICTURE_LABEL
 from ..resize import area_resize
 from .layout import prompt_memory
 from .model import SHIFT, MiniMaxH3
-from .streams import Generation, still_shapes
+from .streams import SPATIAL, Generation, still_shapes
 from .text_engine import MiniMaxH3TextEngine
 
 
@@ -69,6 +69,18 @@ def sampling_memory(generation: "Generation") -> int:
 def decode_memory(shapes) -> int:
     _, _, t, h, w = shapes.video
     return t * h * w * DECODE_BYTES_PER_TOKEN + DECODE_FIXED_BYTES
+
+
+def crop_to_latent_grid(x: torch.Tensor) -> torch.Tensor:
+    """Pixels [..., H, W] centre-cropped to whole latent pixels (multiples of 16); the same tensor when they are."""
+    height, width = x.shape[-2], x.shape[-1]
+    keep_h, keep_w = height - height % SPATIAL, width - width % SPATIAL
+    if (keep_h, keep_w) == (height, width):
+        return x
+    if not keep_h or not keep_w:
+        raise H3Error(f"The img2img input image is {width}x{height}: H3 needs at least {SPATIAL}x{SPATIAL} pixels.")
+    top, left = (height - keep_h) // 2, (width - keep_w) // 2
+    return x[..., top:top + keep_h, left:left + keep_w]
 
 
 def finite(tensor: torch.Tensor) -> bool:
@@ -288,10 +300,13 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
         img2img encodes it into the packed latent (the audio stub at zero, as ComfyUI's empty latent) for Forge to
         noise at Denoising strength; an edit takes the picture elsewhere and gets a placeholder here. With the plain
         latent both are [1, 24, H/16, W/16], the placeholder zeros (Forge's resize and mask code then sees an image
-        latent)."""
+        latent). The resize mode "Latent upscale" (plain only) encodes the input image at its own size, which is
+        centre-cropped to whole latent pixels (16 px) first; Forge then interpolates the latent to the output size."""
         raise_pending_error()
-        height, width = x.shape[-2], x.shape[-1]
         plain = getattr(self, "plain", False)
+        if plain:
+            x = crop_to_latent_grid(x)
+        height, width = x.shape[-2], x.shape[-1]
         shapes = still_shapes(width, height, audio=self.has_audio)
         if not getattr(self, "img2img_input", False):
             if plain:
