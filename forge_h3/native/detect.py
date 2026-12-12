@@ -13,6 +13,9 @@ from ..profiles import H3_IMAGE_PDD_SIGMAS
 # the image checkpoints (MiniMax-H3-Image) have no audio stream
 IDENTITY_KEYS = ("video_patch_proj.weight", "condition_proj.weight", "final_layer.video_out.weight")
 AUDIO_KEY = "audio_patch_proj.weight"
+# huggingface_guess picks the first registered class whose unet_config matches. Forge Neo's own H3 support (PR 1715)
+# registers classes for "minimax_h3" and "minimax_h3_image" ahead of ours, so our label is our own
+IMAGE_MODEL = "forge_h3"
 
 
 def shape_of(value):
@@ -42,7 +45,7 @@ def detect(state_dict, key_prefix="", metadata=None):
 
     keys = list(state_dict.keys())
     audio = f"{key_prefix}{AUDIO_KEY}" in state_dict
-    config = {"image_model": "minimax_h3"}
+    config = {"image_model": IMAGE_MODEL}
     config["num_layers"] = count_blocks(keys, f"{key_prefix}blocks.")
     config["token_refiner_num_layers"] = count_blocks(keys, f"{key_prefix}token_refiner.blocks.")
     config["hidden_size"] = shape("video_patch_proj.weight")[0]

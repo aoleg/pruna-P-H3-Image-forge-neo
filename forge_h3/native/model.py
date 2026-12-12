@@ -8,7 +8,9 @@ from huggingface_guess.model_list import BASE, ModelType
 
 from . import detect as detection
 
-CONFIG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "huggingface", "MiniMax-H3")
+# no "MiniMax" in the name: Forge Neo's own H3 support (PR 1715) sends any repo path that contains it down its own
+# audio/video branches of split_state_dict, forge_loader and replace_state_dict
+CONFIG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "huggingface", "H3")
 
 # the flow shift of the model definition, for both streams
 SHIFT = 12.0
@@ -45,7 +47,7 @@ class MiniMaxH3(BASE):
     # absolute path: the loader joins it with its own huggingface folder, and os.path.join keeps an absolute second part
     huggingface_repo = CONFIG_DIR
 
-    unet_config = {"image_model": "minimax_h3"}
+    unet_config = {"image_model": detection.IMAGE_MODEL}
 
     # discrete flow, timestep = sigma * 1000 as the DiT expects
     sampling_settings = {"shift": SHIFT, "multiplier": 1000}
