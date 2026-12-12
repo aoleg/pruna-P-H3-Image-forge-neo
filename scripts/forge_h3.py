@@ -10,7 +10,7 @@ if ROOT not in sys.path:
 
 from modules import script_callbacks, scripts, shared
 
-from forge_h3 import integration, sampler, ui
+from forge_h3 import integration, sampler, ui, xyz
 from forge_h3.native import compat
 
 ENABLED = False
@@ -89,6 +89,12 @@ def settings():
                            shared.OptionInfo(True, "[H3] Fused kernels", section=section)
                            .info("runs the DiT block's norms and SwiGLU on comfy-kitchen's fused kernels (CUDA, bf16 or "
                                  "float32 compute); turn off to compare with the previous path"))
+    shared.opts.add_option(integration.PLAIN_LATENT_SETTING,
+                           shared.OptionInfo(False, "[H3] Plain latent for MiniMax-H3-Image", section=section,
+                                             infotext=integration.PLAIN_LATENT_INFOTEXT)
+                           .info("experimental: MiniMax-H3-Image samples Forge's own image latent instead of the packed "
+                                 "one; the same seed should give the same picture. Compare with the X/Y/Z plot axis "
+                                 "\"[H3] Plain latent\""))
     low, high = sampler.S_NOISE_RANGE
     noise_slider = {"minimum": low, "maximum": high, "step": 0.1}
     shared.opts.add_option(sampler.S_NOISE_START_SETTING,
@@ -104,6 +110,10 @@ def settings():
 
 
 script_callbacks.on_ui_settings(settings)
+if ENABLED:
+    # Forge sets processing.opt_f from the VAE after each load; H3's VAE is 16x (integration.model_loaded)
+    script_callbacks.on_model_loaded(integration.model_loaded)
+    script_callbacks.on_before_ui(xyz.register)
 # a rebuilt UI starts with no panels: the ones of a previous build can never bind again
 script_callbacks.on_before_ui(ui.reset)
 script_callbacks.on_after_component(ui.capture)

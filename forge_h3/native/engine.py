@@ -129,6 +129,8 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
         # standard img2img: Forge's input image is encoded and noised at Denoising strength (the [H3] Enable
         # Reference setting off); otherwise the input image is <Picture 1> and encode_first_stage is a placeholder
         self.img2img_input = False
+        # MiniMax-H3-Image on Forge's own image latent [B, 24, H/16, W/16] (the [H3] Plain latent setting)
+        self.plain = False
         # the [H3] Output scale setting: the fraction of each side of the decoded picture that is kept (area filter)
         self.output_scale = Fraction(1)
 
@@ -164,6 +166,11 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
     def set_img2img(self, standard: bool) -> None:
         """Called by the script for every generation: whether Forge's img2img input image starts the sampling."""
         self.img2img_input = bool(standard)
+
+    def set_plain(self, plain: bool) -> None:
+        """Called by the script for every generation: whether MiniMax-H3-Image samples the plain latent
+        [B, 24, H/16, W/16] that Forge makes itself, instead of the packed [B, 1, 1, N]."""
+        self.plain = bool(plain)
 
     def set_output_scale(self, scale) -> None:
         """Called by the script for every generation: 1 keeps the decoded picture; 3/4, 2/3, 1/2 or 1/4 shrinks each
@@ -204,7 +211,9 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
         return result
 
     def prepare(self, width: int, height: int, seed: int) -> tuple[int, ...]:
-        """Start a generation: remember its shapes; returns the shape of the packed latent (without the batch)."""
+        """Start a generation: remember its shapes; returns the shape of its latent without the batch, packed
+        (1, 1, N) or plain (24, H/16, W/16)."""
+        plain = getattr(self, "plain", False)
         shapes = still_shapes(width, height, audio=self.has_audio)
         # each reference on its own grid (ComfyUI MiniMaxH3ReferenceToVideo's ref_blocks)
         refs = [{"kind": "image", "latent_h": image.shape[1] // 16, "latent_w": image.shape[2] // 16, "latent": latent}
@@ -218,10 +227,10 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
             blank = thresholds(window, getattr(predictor, "percent_to_sigma", lambda percent: 1.0 - percent))
         self.generation = Generation(shapes=shapes, seed=seed, refs=refs,
                                      vision_spans=list(self.text_processing_engine_h3.vision_spans), blank=blank,
-                                     label_tokens=self.text_processing_engine_h3.label_tokens)
+                                     label_tokens=self.text_processing_engine_h3.label_tokens, plain=plain)
         self.forge_objects.unet.model.diffusion_model.generation = self.generation
         self._reserve_working_memory()
-        return (1, 1, shapes.size)
+        return shapes.plain if plain else (1, 1, shapes.size)
 
     def _reserve_working_memory(self) -> None:
         """Forge keeps this much VRAM free when it loads the DiT for sampling, on this generation's copy of the
@@ -277,30 +286,41 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
     def encode_first_stage(self, x: torch.Tensor):
         """Forge's img2img init hands over the input image, resized to the output, [B, 3, H, W] in [-1, 1]. Standard
         img2img encodes it into the packed latent (the audio stub at zero, as ComfyUI's empty latent) for Forge to
-        noise at Denoising strength; an edit takes the picture elsewhere and gets a placeholder here."""
+        noise at Denoising strength; an edit takes the picture elsewhere and gets a placeholder here. With the plain
+        latent both are [1, 24, H/16, W/16], the placeholder zeros (Forge's resize and mask code then sees an image
+        latent)."""
         raise_pending_error()
-        if not getattr(self, "img2img_input", False):
-            return torch.zeros((1, 1, 1, 1), device=x.device)
         height, width = x.shape[-2], x.shape[-1]
+        plain = getattr(self, "plain", False)
         shapes = still_shapes(width, height, audio=self.has_audio)
+        if not getattr(self, "img2img_input", False):
+            if plain:
+                return torch.zeros((1, *shapes.plain), device=x.device)
+            return torch.zeros((1, 1, 1, 1), device=x.device)
         vae = self.forge_objects.vae
         memory_management.load_models_gpu([vae.patcher], memory_required=encode_memory((1, 3, 1, height, width), vae.vae_dtype))
         pixels = x[:1].unsqueeze(2).to(vae.device, vae.vae_dtype)  # [1, 3, 1, H, W]
         video = vae.first_stage_model.encode(pixels).float()
         if tuple(video.shape) != shapes.video:
             raise H3Error(f"The H3 VAE encoded the input image to {tuple(video.shape)}, not {shapes.video}")
+        if plain:
+            return video[:, :, 0].to(x.device)
         audio = torch.zeros(shapes.audio, dtype=video.dtype, device=video.device)
         return shapes.pack(video, audio).to(x.device)
 
     @torch.inference_mode()
     def decode_first_stage(self, x: torch.Tensor):
         generation = self.generation
-        if generation is None or x.shape[-1] != generation.shapes.size:
+        plain = generation is not None and generation.plain and generation.shapes.is_plain(x)
+        if generation is None or not (plain or x.shape[-1] == generation.shapes.size):
             raise RuntimeError("[MiniMax H3] the latent does not belong to the current H3 generation")
         if not finite(x[:1]):
             raise H3Error("H3 sampling produced NaN or Inf values: the picture would come out black or as noise. Try "
                           "another sampler, scheduler or attention option.")
-        video, _ = generation.shapes.unpack(x[:1].float())
+        if plain:
+            video = x[:1].float().unsqueeze(2)  # [1, 24, 1, h, w]
+        else:
+            video, _ = generation.shapes.unpack(x[:1].float())
 
         vae = self.forge_objects.vae
         # room for the decoder's activations too, so the DiT or the text encoder make way when they must

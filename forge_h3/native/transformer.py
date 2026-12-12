@@ -160,7 +160,8 @@ class MiniMaxH3Model(nn.Module):
         return h
 
     def forward(self, x, timestep, context, transformer_options={}, **kwargs):
-        """Forge's call: x is the packed latent [B, 1, 1, N] of the current generation (engine.prepare)."""
+        """Forge's call: x is the current generation's latent (engine.prepare), packed [B, 1, 1, N] or, for
+        MiniMax-H3-Image with the [H3] Plain latent setting, plain [B, 24, H/16, W/16]."""
         if isinstance(x, (list, tuple)):
             return self.forward_streams(x, timestep, context, transformer_options, **kwargs)
         generation = getattr(self, "generation", None)
@@ -169,6 +170,11 @@ class MiniMaxH3Model(nn.Module):
             raise RuntimeError("[MiniMax H3] the H3 settings were not applied to this generation; "
                                "check the console for an earlier MiniMax H3 message")
         shapes = generation.shapes
+        plain = shapes.is_plain(x)
+        if plain and self.audio_latents_dim is not None:
+            # the audio stub is sampled with the picture, and only the packed latent carries it
+            raise RuntimeError("[MiniMax H3] a plain latent reached a DiT with an audio stream; it is for "
+                               "MiniMax-H3-Image only")
         refs, spans = generation.refs, generation.vision_spans
         blank = getattr(generation, "blank", None)
         if blank is not None:
@@ -201,10 +207,14 @@ class MiniMaxH3Model(nn.Module):
         # on-the-fly LoRAs keep the INT8 matmuls, with the LoRA as a low-rank term (native/lora.py)
         with lora.low_rank(self):
             for i in range(x.shape[0]):
-                video, audio = shapes.unpack(x[i:i + 1])
+                if plain:
+                    # the picture alone: the empty audio stream of MiniMax-H3-Image, [1, 32, 2, 0]
+                    video, audio = x[i:i + 1].unsqueeze(2), x.new_zeros(shapes.audio)
+                else:
+                    video, audio = shapes.unpack(x[i:i + 1])
                 v, a = self.forward_streams([video, audio], timestep[i:i + 1], context[i:i + 1],
                                             {**transformer_options, "minimax_h3_item": i}, minimax_payload=payload)
-                outputs.append(shapes.pack(v, a))
+                outputs.append(v.squeeze(2) if plain else shapes.pack(v, a))
         if measure:
             torch.cuda.synchronize(x.device)
             generation.memory_reported = True

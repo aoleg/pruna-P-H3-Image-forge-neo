@@ -34,6 +34,16 @@ class StreamShapes:
         flat = torch.cat([video.reshape(video.shape[0], -1), audio.reshape(audio.shape[0], -1)], dim=-1)
         return flat.reshape(flat.shape[0], 1, 1, -1)
 
+    @property
+    def plain(self) -> tuple[int, int, int]:
+        """The picture's latent as Forge makes an image latent, per sample: (24, H/16, W/16)."""
+        _, c, _, h, w = self.video
+        return (c, h, w)
+
+    def is_plain(self, latent: torch.Tensor) -> bool:
+        """Whether latent is this generation's plain latent [B, 24, H/16, W/16]."""
+        return latent.ndim == 4 and tuple(latent.shape[1:]) == self.plain
+
     def unpack(self, packed: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         b = packed.shape[0]
         flat = packed.reshape(b, -1)
@@ -57,9 +67,13 @@ def text_token_tags(text_len: int, spans) -> torch.Tensor | None:
 
 
 def preview_frame(packed: torch.Tensor, shapes: StreamShapes | None) -> torch.Tensor:
-    """The video frame [1, 24, H/16, W/16] of a packed latent, for Forge's RGB live preview; anything that is not
-    the current generation's packed latent comes back unchanged."""
-    if shapes is None or packed.shape[-1] != shapes.size:
+    """The video frame [1, 24, H/16, W/16] of a packed latent, or the first picture of a plain one, for Forge's live
+    previews; anything that is not the current generation's latent comes back unchanged (the same object)."""
+    if shapes is None:
+        return packed
+    if shapes.is_plain(packed):
+        return packed[:1]
+    if packed.shape[-1] != shapes.size:
         return packed
     video, _ = shapes.unpack(packed[:1])
     return video[:, :, 0]
@@ -83,3 +97,5 @@ class Generation:
     # a blank reference for part of the denoising: (sigma_from, sigma_to), the conditioning then carries both prompts
     # (blank_reference.py); None when the references apply to every step
     blank: tuple[float, float] | None = None
+    # MiniMax-H3-Image on Forge's own image latent [B, 24, H/16, W/16] (the [H3] Plain latent setting), not packed
+    plain: bool = False

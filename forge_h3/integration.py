@@ -1,7 +1,8 @@
 """H3 inside Forge's own txt2img flow, through script callbacks.
 
 Forge loads the model (native/patches.py registers it), samples and decodes as usual. The callbacks here check the
-request, give the sampler the packed video+audio noise of one still image, and let Forge save the picture.
+request, give the sampler the packed video+audio noise of one still image, and let Forge save the picture. With the
+[H3] Plain latent setting, MiniMax-H3-Image samples Forge's own image latent [B, 24, H/16, W/16] instead.
 """
 
 from fractions import Fraction
@@ -95,6 +96,11 @@ def script_before_process(p):
 REFERENCE_SETTING = "h3_do_reference"
 OUTPUT_SCALE_SETTING = "h3_output_scale"
 RESOLUTION_SHIFT_SETTING = "h3_resolution_shift"
+PLAIN_LATENT_SETTING = "h3_plain_latent"
+# Forge pastes a checkbox setting back from "True" / "False" (infotext_utils), so the infotext carries the bool
+PLAIN_LATENT_INFOTEXT = "H3 Plain latent"
+# pixels per latent pixel of the H3 VAE: Forge's processing.opt_f while an H3 model is loaded
+LATENT_FACTOR = 16
 # the setting's choices and the fraction of each side that is kept
 OUTPUT_SCALES = {"1": Fraction(1), "3/4": Fraction(3, 4), "2/3": Fraction(2, 3), "1/2": Fraction(1, 2),
                  "1/4": Fraction(1, 4)}
@@ -123,6 +129,35 @@ def resolution_shift() -> float:
     except (TypeError, ValueError):
         return 0.0
     return min(max(strength, -1.0), 1.0)
+
+
+def plain_latent_requested(p) -> bool:
+    """The [H3] Plain latent setting for this generation: an override (an X/Y/Z axis, a pasted infotext) first."""
+    from modules import shared
+    overrides = getattr(p, "override_settings", None) or {}
+    value = overrides[PLAIN_LATENT_SETTING] if PLAIN_LATENT_SETTING in overrides else getattr(shared.opts, PLAIN_LATENT_SETTING, False)
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return bool(value)
+
+
+def model_loaded(sd_model) -> None:
+    """Forge's model_loaded callback: Forge has just set processing.opt_f from the VAE's ratio, which is 8 for H3's
+    (a 3D VAE patcher); H3's is 16. Forge sizes its own noise, masks and latent upscales with opt_f, which the plain
+    latent uses; the packed latent replaces Forge's noise and refuses the rest, so it never depended on it."""
+    if getattr(sd_model, "is_h3", False):
+        from modules import processing
+        processing.opt_f = LATENT_FACTOR
+
+
+_plain_noted = False
+
+
+def _note_plain_not_applied(profile) -> None:
+    global _plain_noted
+    if not _plain_noted:
+        _plain_noted = True
+        print(f"[MiniMax H3] [H3] Plain latent is for MiniMax-H3-Image; {profile.label} keeps the packed latent")
 
 
 def validate_img2img(p, components, reference):
@@ -175,7 +210,14 @@ def _before_process(p):
     profile = components.profile
     refs, vision = [], []
     p.h3_standard_img2img = False
-    detail = ""
+    # P-H3-Image's DiT samples a two-token audio stub with the picture, which only the packed latent carries
+    p.h3_plain = False
+    if plain_latent_requested(p):
+        if profile.name == pictures.H3_IMAGE_PROFILE:
+            p.h3_plain = True
+        else:
+            _note_plain_not_applied(profile)
+    detail = ", plain latent" if p.h3_plain else ""
     if isinstance(p, processing.StableDiffusionProcessingImg2Img):
         reference = reference_mode()
         validate_img2img(p, components, reference)
@@ -187,11 +229,11 @@ def _before_process(p):
             p.denoising_strength = 1.0
             if profile.edit_prefix:
                 p.prompt = pictures.edit_prompt(p.prompt)
-            detail = f", editing <Picture 1> with {len(refs)} pictures"
+            detail += f", editing <Picture 1> with {len(refs)} pictures"
         else:
             # Forge's own img2img: the input image is encoded (engine.encode_first_stage) and noised at Denoising strength
             p.h3_standard_img2img = True
-            detail = f", img2img at denoising strength {p.denoising_strength:g}"
+            detail += f", img2img at denoising strength {p.denoising_strength:g}"
     request = GenerationRequest(width=p.width, height=p.height, references=len(refs))
     p.h3_request = request
     p.h3_components = components
@@ -236,6 +278,13 @@ def process(p, blank=False, blank_from=blank_reference.DEFAULT_START, blank_to=b
     engine.set_references(refs, vision, profile.picture_label)
     engine.set_blank_window(window)
     engine.set_img2img(getattr(p, "h3_standard_img2img", False))
+    plain = getattr(p, "h3_plain", False)
+    engine.set_plain(plain)
+    if plain:
+        p.extra_generation_params[PLAIN_LATENT_INFOTEXT] = True
+        # Forge makes its noise for this generation after scripts.process; normally model_loaded has set this already
+        from modules import processing
+        processing.opt_f = LATENT_FACTOR
     scale_label, scale = output_scale()
     engine.set_output_scale(scale)
     if scale < 1:
@@ -271,6 +320,10 @@ def before_sampling(p, noise):
     request = getattr(p, "h3_request", None)
     if request is None:
         return
+    if getattr(p, "h3_plain", False):
+        _before_plain_sampling(p, request, noise)
+        patches.begin_sampling()
+        return
     from modules import rng
     shape = p.sd_model.prepare(request.width, request.height, int(p.seeds[0]))
     # Forge made p.rng for an image latent; the samplers that add noise on the way (ancestral, SDE, res_multistep)
@@ -291,6 +344,30 @@ def before_sampling(p, noise):
             import torch
             p.init_latent = torch.zeros_like(p.modified_noise)
     patches.begin_sampling()
+
+
+def _before_plain_sampling(p, request, noise):
+    """The plain latent: Forge's own noise [B, 24, H/16, W/16] and its own RNG stay. Seeded noise has the same values
+    in either shape, so a picture matches its packed twin. Forge's noise has to fit the requested size: one made at
+    another latent factor (opt_f) would be generated at another size."""
+    shape = p.sd_model.prepare(request.width, request.height, int(p.seeds[0]))
+    if noise.ndim != 4 or tuple(noise.shape[1:]) != tuple(shape):
+        error = H3Error(f"Forge made a {tuple(noise.shape)} latent for H3's plain latent, not [B, {shape[0]}, "
+                        f"{shape[1]}, {shape[2]}]: another extension may have changed the latent size. Turn off "
+                        "[H3] Plain latent and report this.")
+        set_pending_error(error)
+        raise error
+    if getattr(p, "init_latent", None) is not None:
+        if getattr(p, "h3_standard_img2img", False):
+            if tuple(p.init_latent.shape) != tuple(noise.shape):
+                error = H3Error("The img2img input image did not reach H3. Set Settings > VAE > VAE for Encoding to "
+                                "Full, and check the console for an earlier error.")
+                set_pending_error(error)
+                raise error
+        else:
+            # an edit samples from init_latent at full denoise: the start is pure noise
+            import torch
+            p.init_latent = torch.zeros_like(noise)
 
 
 def after_sampling(p):
