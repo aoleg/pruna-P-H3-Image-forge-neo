@@ -94,9 +94,9 @@ def validate_processing(p, plain=False, edit=False):
     if getattr(p, "image_mask", None) is not None:
         if not plain:
             raise H3Error(f"H3 inpainting needs the plain latent: {PLAIN_HINT}, and turn off [H3] Enable Reference.")
-        if edit:
-            raise H3Error("A masked H3 edit is not implemented yet: turn off [H3] Enable Reference to inpaint with "
-                          "Forge's own img2img.")
+        if edit and getattr(p, "inpaint_full_res", False):
+            # "Only masked" generates a crop of the picture, while <Picture 1> is the whole input image
+            raise H3Error("A masked H3 edit generates the whole picture: set Inpaint area to Whole picture.")
     if not plain and (getattr(p, "subseed_strength", 0) > 0 or seed_resized(p)):
         raise H3Error(f"Variation seed and seed resize need the plain latent: {PLAIN_HINT}, or disable them.")
     # Scripts (X/Y/Z plot, Prompts from file and the like) are allowed: they run Forge's processing once per picture,
@@ -260,6 +260,9 @@ def _before_process(p):
     reference = img2img and reference_mode(p)
     validate_processing(p, plain=p.h3_plain, edit=reference)
     p.h3_hires = not img2img and hires_requested(p)
+    # a masked edit: the model regenerates the picture from <Picture 1> while Forge blends the encoded input image
+    # back in outside the mask at every step
+    p.h3_masked_edit = reference and getattr(p, "image_mask", None) is not None
     detail = ", plain latent" if p.h3_plain else ""
     if p.h3_hires:
         detail += ", then Hires. fix"
@@ -328,7 +331,7 @@ def process(p, blank=False, blank_from=blank_reference.DEFAULT_START, blank_to=b
     hires = getattr(p, "h3_hires", False)
     # the input image is encoded for standard img2img, and for Hires. fix, which encodes the upscaled first pass (or,
     # with the Upscale button, the finished picture)
-    engine.set_img2img(getattr(p, "h3_standard_img2img", False) or hires)
+    engine.set_img2img(getattr(p, "h3_standard_img2img", False) or hires or getattr(p, "h3_masked_edit", False))
     engine.set_plain(plain)
     # the output scale applies to the last decode only, not to the first pass that Hires. fix upscales
     engine.set_hires(hires)
@@ -440,7 +443,9 @@ def _before_plain_sampling(p, request, noise):
                              seed_resize_from_w=int(p.seed_resize_from_w) // 2)
         p.modified_noise = p.rng.next().to(device=noise.device, dtype=noise.dtype)
     if getattr(p, "init_latent", None) is not None:
-        if getattr(p, "h3_standard_img2img", False):
+        if getattr(p, "h3_standard_img2img", False) or getattr(p, "h3_masked_edit", False):
+            # standard img2img noises the encoded input image; a masked edit starts from noise (Denoising 1) and
+            # Forge's mask blend pins the encoded input image outside the mask
             if tuple(p.init_latent.shape) != tuple(noise.shape):
                 error = H3Error("The img2img input image did not reach H3. Set Settings > VAE > VAE for Encoding to "
                                 "Full, and check the console for an earlier error.")
