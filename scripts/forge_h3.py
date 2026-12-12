@@ -89,15 +89,15 @@ def settings():
                            shared.OptionInfo(True, "[H3] Fused kernels", section=section)
                            .info("runs the DiT block's norms and SwiGLU on comfy-kitchen's fused kernels (CUDA, bf16 or "
                                  "float32 compute); turn off to compare with the previous path"))
-    shared.opts.add_option(integration.PLAIN_LATENT_SETTING,
-                           shared.OptionInfo(False, "[H3] Plain latent for MiniMax-H3-Image", section=section,
-                                             infotext=integration.PLAIN_LATENT_INFOTEXT)
-                           .info("experimental: MiniMax-H3-Image samples Forge's own image latent instead of the packed "
-                                 "one; the same seed should give the same picture. Compare with the X/Y/Z plot axis "
-                                 "\"[H3] Plain latent\". With it on, Hires. fix, img2img inpainting (also as a masked edit: "
-                                 "[H3] Enable Reference on, Inpaint area Whole picture), the latent upscale resize "
-                                 "mode, variation seed, seed resize and Batch Size above 1 work. "
-                                 "Hires. fix shows once the checkpoint is selected again or the page is reloaded"))
+    shared.opts.add_option(integration.PACKED_LATENT_SETTING,
+                           shared.OptionInfo(False, "[H3] Packed latent for MiniMax-H3-Image (fallback)", section=section,
+                                             infotext=integration.PACKED_LATENT_INFOTEXT)
+                           .info("MiniMax-H3-Image samples Forge's own image latent, which gives the same picture for "
+                                 "the same seed as the packed latent of earlier versions and lets Hires. fix, "
+                                 "inpainting, the latent upscale resize mode, variation seed, seed resize and Batch Size "
+                                 "above 1 work. On: the packed latent, without those. Compare with the X/Y/Z plot axis "
+                                 "\"[H3] Packed latent\". Hires. fix shows or hides once the checkpoint is selected "
+                                 "again or the page is reloaded"))
     low, high = sampler.S_NOISE_RANGE
     noise_slider = {"minimum": low, "maximum": high, "step": 0.1}
     shared.opts.add_option(sampler.S_NOISE_START_SETTING,

@@ -26,9 +26,10 @@ An extension for [Stable Diffusion WebUI Forge Neo](https://github.com/Haoming02
 - **Molmo2-8B as the text encoder of MiniMax-H3-Image** (experimental): 7.2 or 9.3 GB in INT8, behind a community projection file that turns its states into the conditioning H3 reads.
 - **P-H3-Image text-to-image** at 8 MP in 8 steps, no CFG, with Pruna's own schedule: select the P-H3-Image checkpoint, text encoder and VAE, pick the **P-H3-Image** UI preset and generate.
 - **P-H3-Image edits** in img2img: the input image is `<Picture 1>`, the ImageStitch Integrated gallery holds up to 7 references, and the prompt names them.
+- **Forge's image tools with MiniMax-H3-Image**: Hires. fix, inpainting (also as a masked edit), the latent upscale resize mode, variation seed, seed resize and Batch Size above 1, on Forge's own image latent (see [Plain latent](#plain-latent)).
 - **Forge's own machinery**: its loader, samplers, memory management, quantized formats (int8, w4a8, w6a8, fp8, GGUF) and LoRA handling. Nothing is installed into Forge's Python environment.
 
-A generation is one latent frame, decoded as a picture. P-H3-Image's checkpoint has the audio-video layout of MiniMax H3, so it also gets the two-step audio stub it expects, sampled with the picture and never decoded; MiniMax-H3-Image has no audio stream at all. The video VAE and the audio VAE of MiniMax H3 are not used, and are refused if selected.
+A generation is one latent frame, decoded as a picture. P-H3-Image's checkpoint has the audio-video layout of MiniMax H3, so it also gets the two-step audio stub it expects, sampled with the picture and never decoded, in one packed latent; MiniMax-H3-Image has no audio stream at all and samples Forge's own image latent. The video VAE and the audio VAE of MiniMax H3 are not used, and are refused if selected.
 
 ## Installation
 
@@ -216,6 +217,18 @@ Forge's schedules land on the moved grid as they land on the stock one, so Simpl
 
 **Negative strength: not tested yet.** The community [H3-Image Sigma Fix](https://github.com/Alex240z/H3-ImageSigmaFix) node for ComfyUI raises the grid by a fixed factor of 1.75 with each output head kept on its own step, which is the same move, and reports less crusty skin and fewer specks with Euler at 2048×2048. The positive-strength results above point the same way: a lower grid gave more grit at 4 MP. Euler is also clean at 16 MP on the stock grid, so a lift that shrinks to nothing at 16 MP fits better than a fixed one: −0.4 gives ×1.74 at 4 MP (the node's setting), ×1.48 at 6.4 MP, ×1.28 at 9 MP and ×1 at 16 MP. A higher grid also ends higher (0.345 at −0.4 and 4 MP), which suits Euler; with H3-Image LCM, whose picture is the clean estimate of the last step, a higher end may give a softer picture.
 
+### Plain latent
+
+MiniMax-H3-Image samples Forge's own image latent, 24 channels at 1/16 of the picture's size, as Forge's Krea 2 and Qwen-Image do. Forge's image tools then work on it:
+
+- **Hires. fix** in txt2img, with latent and image upscalers. The second pass runs at the target size rounded down to a multiple of 16 and keeps the first pass's composition. Hires Checkpoint and Hires VAE / Text Encoder have to stay on "Use same". [H3] Output scale applies to the final picture only. The Hires. fix section shows for MiniMax-H3-Image only; after changing the setting below, select the checkpoint again or reload the page.
+- **Inpainting** in img2img, every Masked content mode and Inpaint area, with [H3] Enable Reference off; with it on, a masked edit (see [Editing](#editing)).
+- **Resize mode "Just resize (latent upscale)"** in standard img2img.
+- **Variation seed** and **seed resize**. Seed resize keeps a composition only loosely with this model.
+- **Batch Size above 1.** Each picture of a batch is the picture its seed gives alone (except inpainting, where Forge's mask blend draws unseeded noise for the whole batch). A batch needs one prompt: wildcards that give each picture its own prompt need Batch Count.
+
+Versions before 0.27.0 handed Forge one packed latent with no image shape and refused those tools. The same seed gives the same picture either way, pixel for pixel (checked on an RTX 5090 with H3-Image LCM, Euler a, Heun, an edit and standard img2img, at 1 and 16 MP). **Settings → MiniMax H3 → [H3] Packed latent for MiniMax-H3-Image (fallback)** (off by default) brings the packed latent back, without the tools; the X/Y/Z plot axis "[H3] Packed latent" compares the two. P-H3-Image always samples the packed latent, because its audio stub rides in it.
+
 ### Output scale
 
 The H3 VAEs decode each latent position into a 16×16 block of pixels, twice the side of most image models' VAEs, so much of the finest texture is invented by the decoder and can look gritty or "upscaled" at 100%. **Settings → MiniMax H3 → [H3] Output scale** shrinks each side of the decoded picture to **3/4**, **2/3**, **1/2** or **1/4** with an exact area filter before Forge saves it: each output pixel is the mean of the source area it covers. From a 16 MP picture (4096×4096), 3/4 gives 9.4 MP (3072×3072), 2/3 gives 7.5 MP (2731×2731) and 1/2 gives 4.2 MP (2048×2048). 1/2 is the cleanest and crispest per pixel; 3/4 and 2/3 also clear the decoder's cross-hatched texture and keep more pixels, a little softer per pixel. A side that does not divide is rounded to the nearest pixel, which shifts the aspect ratio by less than 0.05%. The infotext records the setting; its Size stays the generated size. The setting averages away the decoder's pixel-level texture but not the sampler's speckle or clumping, which are larger than a pixel: for those, use H3-Image LCM or Euler a.
@@ -244,6 +257,7 @@ The infotext records the range as "H3 Blank reference" (or "off" for a MiniMax-H
 - turn on **ImageStitch Integrated** and add the references to its gallery: `<Picture 2>`, `<Picture 3>` and so on, 16 pictures in all for MiniMax-H3-Image, 8 for P-H3-Image;
 - write the instruction and name the pictures ("put the hat from <Picture 2> on the person in <Picture 1>");
 - Width and Height set the output. Resize mode and Denoising strength are not used: the model generates the whole picture from noise, conditioned on the pictures.
+- with MiniMax-H3-Image, an inpainting mask makes it a **masked edit**: the model still generates the whole picture, and Forge keeps the input image outside the mask at every step and pastes it back at the end. Use Inpaint area **Whole picture**; "Only masked" is refused, since it would generate a crop while `<Picture 1>` is the whole picture. On an RTX 5090 the mask edge left no seam, even across an object.
 
 The two models take the pictures their own way, as their ComfyUI nodes do:
 
@@ -258,7 +272,7 @@ Every reference adds its own tokens to the sequence: sixteen large pictures are 
 
 With the stand-alone **[Snapback](https://github.com/aoleg/sd-forge-neo-Snapback)** extension installed, an edit gets the pixels it did not change put back from `<Picture 1>` after the edit, so a chain of edits does not drift. It applies when `<Picture 1>` has the proportions of the output (within 2 %); with other proportions the model lays the picture out anew and the result is left as generated. The extension tells Snapback the size the VAE saw `<Picture 1>` at, which for MiniMax-H3-Image is often half the side of a 16 MP output, so that Snapback does not count detail the model never saw as a change. An H3 edit does not keep the picture's exact grid: measured on MiniMax-H3-Image, it comes back zoomed by 0.5 to 0.8 % about the centre, even when told to keep everything, so the extension asks Snapback to line the two pictures up before comparing them. Lined up, Snapback treated 6 to 26 % of the picture as changed instead of 29 to 51 %.
 
-Off, img2img is Forge's own with either model: the input image is encoded, noised at Denoising strength and denoised on the profile's schedule. With MiniMax-H3-Image the schedules stop at sigma 0.42 or above, so even a low Denoising strength starts from a heavily noised picture: gentle refinement is not what this mode does.
+Off, img2img is Forge's own with either model: the input image is encoded, noised at Denoising strength and denoised on the profile's schedule; with MiniMax-H3-Image, inpainting works too. With MiniMax-H3-Image the schedules stop at sigma 0.42 or above, so even a low Denoising strength starts from a heavily noised picture: gentle refinement is not what this mode does.
 
 ## Known unknowns
 

@@ -161,7 +161,7 @@ class MiniMaxH3Model(nn.Module):
 
     def forward(self, x, timestep, context, transformer_options={}, **kwargs):
         """Forge's call: x is the current generation's latent (engine.prepare), packed [B, 1, 1, N] or, for
-        MiniMax-H3-Image with the [H3] Plain latent setting, plain [B, 24, H/16, W/16]."""
+        MiniMax-H3-Image (unless [H3] Packed latent is on), plain [B, 24, H/16, W/16]."""
         if isinstance(x, (list, tuple)):
             return self.forward_streams(x, timestep, context, transformer_options, **kwargs)
         generation = getattr(self, "generation", None)

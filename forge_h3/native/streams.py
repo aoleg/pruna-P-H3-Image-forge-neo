@@ -97,7 +97,7 @@ class Generation:
     # a blank reference for part of the denoising: (sigma_from, sigma_to), the conditioning then carries both prompts
     # (blank_reference.py); None when the references apply to every step
     blank: tuple[float, float] | None = None
-    # MiniMax-H3-Image on Forge's own image latent [B, 24, H/16, W/16] (the [H3] Plain latent setting), not packed
+    # MiniMax-H3-Image on Forge's own image latent [B, 24, H/16, W/16] (the default), not packed
     plain: bool = False
     # each batch item's seed (Forge's p.seeds), for the reference rows' noise; empty: seed for every item
     seeds: list = field(default_factory=list)

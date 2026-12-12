@@ -1,8 +1,9 @@
 """H3 inside Forge's own txt2img flow, through script callbacks.
 
 Forge loads the model (native/patches.py registers it), samples and decodes as usual. The callbacks here check the
-request, give the sampler the packed video+audio noise of one still image, and let Forge save the picture. With the
-[H3] Plain latent setting, MiniMax-H3-Image samples Forge's own image latent [B, 24, H/16, W/16] instead.
+request and let Forge save the picture. MiniMax-H3-Image samples Forge's own image latent [B, 24, H/16, W/16] (the
+plain latent); P-H3-Image, and MiniMax-H3-Image with the [H3] Packed latent fallback, sample the packed video+audio
+noise of one still image instead.
 """
 
 from fractions import Fraction
@@ -27,7 +28,7 @@ API_DEFAULT_DISTILLED_CFG = 3.5
 # which only the plain latent can take (the packed one has no image axes)
 LATENT_UPSCALE = 3
 # what a refusal that the plain latent lifts adds to its message
-PLAIN_HINT = "turn on Settings > MiniMax H3 > [H3] Plain latent for MiniMax-H3-Image"
+PLAIN_HINT = "(MiniMax-H3-Image, with Settings > MiniMax H3 > [H3] Packed latent off)"
 # Forge's Hires. fix choices that keep the first pass's model
 SAME_CHECKPOINT = "Use same checkpoint"
 SAME_MODULES = "Use same choices"
@@ -76,11 +77,11 @@ def validate_processing(p, plain=False, edit=False):
     """plain: the generation runs on the plain latent, where Forge's masks and seed tools work on an image latent;
     edit: img2img is an H3 edit ([H3] Enable Reference on)."""
     if getattr(p, "batch_size", 1) != 1 and not plain:
-        raise H3Error(f"A batch size above 1 needs the plain latent: {PLAIN_HINT}, or set Batch Size to 1 and use "
-                      "Batch Count.")
+        raise H3Error(f"A batch size above 1 needs the plain latent {PLAIN_HINT}; otherwise set Batch Size to 1 and "
+                      "use Batch Count.")
     if hires_requested(p):
         if not plain:
-            raise H3Error(f"Hires. fix needs the plain latent: {PLAIN_HINT}, or disable Hires. fix.")
+            raise H3Error(f"Hires. fix needs the plain latent {PLAIN_HINT}; otherwise disable Hires. fix.")
         checkpoint = getattr(p, "hr_checkpoint_name", None)
         if checkpoint and checkpoint != SAME_CHECKPOINT:
             raise H3Error(f"H3's Hires. fix runs on the same model: set Hires Checkpoint to {SAME_CHECKPOINT}.")
@@ -94,12 +95,12 @@ def validate_processing(p, plain=False, edit=False):
         raise H3Error("Disable Restore faces for H3 generation.")
     if getattr(p, "image_mask", None) is not None:
         if not plain:
-            raise H3Error(f"H3 inpainting needs the plain latent: {PLAIN_HINT}, and turn off [H3] Enable Reference.")
+            raise H3Error(f"H3 inpainting needs the plain latent {PLAIN_HINT}.")
         if edit and getattr(p, "inpaint_full_res", False):
             # "Only masked" generates a crop of the picture, while <Picture 1> is the whole input image
             raise H3Error("A masked H3 edit generates the whole picture: set Inpaint area to Whole picture.")
     if not plain and (getattr(p, "subseed_strength", 0) > 0 or seed_resized(p)):
-        raise H3Error(f"Variation seed and seed resize need the plain latent: {PLAIN_HINT}, or disable them.")
+        raise H3Error(f"Variation seed and seed resize need the plain latent {PLAIN_HINT}; otherwise disable them.")
     # Scripts (X/Y/Z plot, Prompts from file and the like) are allowed: they run Forge's processing once per picture,
     # and each run passes the checks above
 
@@ -127,9 +128,13 @@ def script_before_process(p):
 REFERENCE_SETTING = "h3_do_reference"
 OUTPUT_SCALE_SETTING = "h3_output_scale"
 RESOLUTION_SHIFT_SETTING = "h3_resolution_shift"
-PLAIN_LATENT_SETTING = "h3_plain_latent"
+# MiniMax-H3-Image samples the plain latent [B, 24, H/16, W/16] unless this fallback setting is on; P-H3-Image always
+# samples the packed one
+PACKED_LATENT_SETTING = "h3_packed_latent"
 # Forge pastes a checkbox setting back from "True" / "False" (infotext_utils), so the infotext carries the bool
-PLAIN_LATENT_INFOTEXT = "H3 Plain latent"
+PACKED_LATENT_INFOTEXT = "H3 Packed latent"
+# the opt-in setting of 0.22 to 0.26, still honoured as a per-generation override (API calls, scripts)
+LEGACY_PLAIN_SETTING = "h3_plain_latent"
 # pixels per latent pixel of the H3 VAE: Forge's processing.opt_f while an H3 model is loaded
 LATENT_FACTOR = 16
 # the setting's choices and the fraction of each side that is kept
@@ -173,8 +178,14 @@ def resolution_shift() -> float:
 
 
 def plain_latent_requested(p) -> bool:
-    """The [H3] Plain latent setting for this generation: an override (an X/Y/Z axis, a pasted infotext) first."""
-    return _bool_setting(p, PLAIN_LATENT_SETTING, False)
+    """Whether this generation asks for the plain latent: yes unless [H3] Packed latent is on (an override, from an
+    X/Y/Z axis or a pasted infotext, first). An override of the old opt-in setting still counts; its value saved in
+    config.json does not, since 0.22 to 0.26 saved its default off."""
+    overrides = getattr(p, "override_settings", None) or {}
+    if LEGACY_PLAIN_SETTING in overrides and PACKED_LATENT_SETTING not in overrides:
+        value = overrides[LEGACY_PLAIN_SETTING]
+        return value.strip().lower() == "true" if isinstance(value, str) else bool(value)
+    return not _bool_setting(p, PACKED_LATENT_SETTING, False)
 
 
 def model_loaded(sd_model) -> None:
@@ -186,16 +197,6 @@ def model_loaded(sd_model) -> None:
         processing.opt_f = LATENT_FACTOR
 
 
-_plain_noted = False
-
-
-def _note_plain_not_applied(profile) -> None:
-    global _plain_noted
-    if not _plain_noted:
-        _plain_noted = True
-        print(f"[MiniMax H3] [H3] Plain latent is for MiniMax-H3-Image; {profile.label} keeps the packed latent")
-
-
 def validate_img2img(p, components, reference, plain=False):
     if not getattr(p, "init_images", None):
         role = "<Picture 1>, the picture to edit" if reference else "the picture to start from"
@@ -205,8 +206,8 @@ def validate_img2img(p, components, reference, plain=False):
             # an edit starts from noise: there is no input latent to upscale
             raise H3Error("An H3 edit does not take the latent upscale resize mode. Choose another Resize mode.")
         if not plain:
-            raise H3Error(f"The latent upscale resize mode needs the plain latent: {PLAIN_HINT}, or choose another "
-                          "Resize mode.")
+            raise H3Error(f"The latent upscale resize mode needs the plain latent {PLAIN_HINT}; otherwise choose "
+                          "another Resize mode.")
 
 
 _precision_noted = False
@@ -251,12 +252,10 @@ def _before_process(p):
     refs, vision = [], []
     p.h3_standard_img2img = False
     # P-H3-Image's DiT samples a two-token audio stub with the picture, which only the packed latent carries
-    p.h3_plain = False
-    if plain_latent_requested(p):
-        if profile.name == pictures.H3_IMAGE_PROFILE:
-            p.h3_plain = True
-        else:
-            _note_plain_not_applied(profile)
+    h3_image = profile.name == pictures.H3_IMAGE_PROFILE
+    p.h3_plain = h3_image and plain_latent_requested(p)
+    # MiniMax-H3-Image on the packed latent: the [H3] Packed latent fallback
+    p.h3_packed_fallback = h3_image and not p.h3_plain
     img2img = isinstance(p, processing.StableDiffusionProcessingImg2Img)
     reference = img2img and reference_mode(p)
     validate_processing(p, plain=p.h3_plain, edit=reference)
@@ -264,7 +263,7 @@ def _before_process(p):
     # a masked edit: the model regenerates the picture from <Picture 1> while Forge blends the encoded input image
     # back in outside the mask at every step
     p.h3_masked_edit = reference and getattr(p, "image_mask", None) is not None
-    detail = ", plain latent" if p.h3_plain else ""
+    detail = ", packed latent" if p.h3_packed_fallback else ""
     if p.h3_hires:
         detail += ", then Hires. fix"
     if getattr(p, "image_mask", None) is not None:
@@ -336,8 +335,9 @@ def process(p, blank=False, blank_from=blank_reference.DEFAULT_START, blank_to=b
     engine.set_plain(plain)
     # the output scale applies to the last decode only, not to the first pass that Hires. fix upscales
     engine.set_hires(hires)
+    if getattr(p, "h3_packed_fallback", False):
+        p.extra_generation_params[PACKED_LATENT_INFOTEXT] = True
     if plain:
-        p.extra_generation_params[PLAIN_LATENT_INFOTEXT] = True
         # Forge makes its noise for this generation after scripts.process; normally model_loaded has set this already
         from modules import processing
         processing.opt_f = LATENT_FACTOR
@@ -447,8 +447,8 @@ def _before_plain_sampling(p, request, noise):
     p.sd_model.generation.seeds = [int(seed) for seed in p.seeds]
     if noise.ndim != 4 or tuple(noise.shape[1:]) != tuple(shape):
         error = H3Error(f"Forge made a {tuple(noise.shape)} latent for H3's plain latent, not [B, {shape[0]}, "
-                        f"{shape[1]}, {shape[2]}]: another extension may have changed the latent size. Turn off "
-                        "[H3] Plain latent and report this.")
+                        f"{shape[1]}, {shape[2]}]: another extension may have changed the latent size. Turn on "
+                        "[H3] Packed latent and report this.")
         set_pending_error(error)
         raise error
     if seed_resized(p):

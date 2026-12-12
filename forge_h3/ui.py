@@ -17,7 +17,7 @@ NATIVE_CONTROLS = ("sampling", "scheduler", "cfg_scale")
 # Settings shows it (Forge Neo's processing script names it just "enable"); hidden and turned off while an H3
 # checkpoint is selected, shown again after
 HIDDEN_ACCORDIONS = ("hr", "enable")
-# Hires. fix works on the plain latent: shown for MiniMax-H3-Image while [H3] Plain latent is on
+# Hires. fix works on the plain latent: shown for MiniMax-H3-Image unless [H3] Packed latent is on
 PLAIN_ACCORDIONS = ("hr",)
 PANELS = []
 logger = logging.getLogger("forge_h3")
@@ -215,14 +215,15 @@ def preset_settings(tab, profile=H3_IMAGE):
 
 
 def shown_accordions(profile) -> tuple[str, ...]:
-    """The hidden accordions that stay shown for this profile: Hires. fix for MiniMax-H3-Image on the plain latent.
-    The setting is read when the checkpoint or the modules change and on page load."""
+    """The hidden accordions that stay shown for this profile: Hires. fix for MiniMax-H3-Image on the plain latent
+    (its default). The [H3] Packed latent setting is read when the checkpoint or the modules change and on page
+    load."""
     if profile is not H3_IMAGE:
         return ()
     from modules import shared
 
-    from .integration import PLAIN_LATENT_SETTING
-    return PLAIN_ACCORDIONS if getattr(shared.opts, PLAIN_LATENT_SETTING, False) else ()
+    from .integration import PACKED_LATENT_SETTING
+    return () if getattr(shared.opts, PACKED_LATENT_SETTING, False) else PLAIN_ACCORDIONS
 
 
 def hidden_updates(names, active, leaving, shown=()):

@@ -144,7 +144,7 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
         self.img2img_input = False
         # Hires. fix's first pass is still to be upscaled: its decode keeps the whole picture (no output scale)
         self.hires_pending = False
-        # MiniMax-H3-Image on Forge's own image latent [B, 24, H/16, W/16] (the [H3] Plain latent setting)
+        # MiniMax-H3-Image on Forge's own image latent [B, 24, H/16, W/16] (the default; not with [H3] Packed latent)
         self.plain = False
         # the [H3] Output scale setting: the fraction of each side of the decoded picture that is kept (area filter)
         self.output_scale = Fraction(1)

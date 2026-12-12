@@ -1,6 +1,6 @@
 # Installation and troubleshooting
 
-Version 0.26.0. The H3 architecture runs on Forge Neo's own loader, samplers and memory management; the extension installs no Python package. See the [README](../README.md) for the short version.
+Version 0.27.0. The H3 architecture runs on Forge Neo's own loader, samplers and memory management; the extension installs no Python package. See the [README](../README.md) for the short version.
 
 ## Requirements
 
@@ -86,9 +86,11 @@ Files are recognized by their tensor layout, not by their name.
 
 **Blank reference** in the MiniMax H3 panel (off by default, experimental, MiniMax-H3-Image only) gives the model a black picture as an edit's `<Picture 1>`, for every step or for a range of the denoising set with its from and to sliders (33 to 100 by default). See the README.
 
+**Settings → MiniMax H3 → [H3] Packed latent for MiniMax-H3-Image (fallback)** (off by default) makes MiniMax-H3-Image sample the packed latent of versions before 0.27.0 instead of Forge's own image latent: the same pictures for the same seed, but no Hires. fix, inpainting, latent upscale resize mode, variation seed, seed resize or Batch Size above 1. The X/Y/Z plot axis "[H3] Packed latent" compares the two. The old **[H3] Plain latent** setting of 0.22 to 0.26 is gone; its value in `config.json` is ignored. See the README.
+
 **Settings → MiniMax H3 → [H3] Enable Reference** is on by default: img2img is an edit, with MiniMax-H3-Image or P-H3-Image. Off, img2img is Forge's standard one with either model: the input image is encoded and noised at Denoising strength. The H3-Image schedules stop at sigma 0.42 or above, so with MiniMax-H3-Image even a low Denoising strength starts from a heavily noised picture.
 
-With the setting on, the input image is `<Picture 1>`; **ImageStitch Integrated**'s gallery holds `<Picture 2>` onwards. The output is Width × Height; Resize mode and Denoising strength are not used, and the latent-upscale resize mode is refused.
+With the setting on, the input image is `<Picture 1>`; **ImageStitch Integrated**'s gallery holds `<Picture 2>` onwards. The output is Width × Height; Resize mode and Denoising strength are not used, and the latent-upscale resize mode is refused. With MiniMax-H3-Image an inpainting mask makes it a masked edit (Inpaint area **Whole picture** only); with the setting off, MiniMax-H3-Image inpaints with Forge's own img2img.
 
 - **MiniMax-H3-Image:** 16 pictures in all. Each goes to the VAE with its short edge brought into 1024 to 2048 and to the text encoder at a 1024 short edge; the prompt is used as written, each picture introduced to the model as `Picture N: `.
 - **P-H3-Image:** 8 pictures in all, each within the output area for the VAE and within 1 MP for the text encoder. The instruction gets `Edit <Picture 1>. ` in front unless it already starts with `Edit <Picture` or `subject_definitions:`.
@@ -108,7 +110,9 @@ With the setting on, the input image is `<Picture 1>`; **ImageStitch Integrated*
 | `... is the H3 audio VAE: still images do not use it` | Deselect it. |
 | `Unrecognized H3 component` | A selected module is not an H3 or P-H3-Image file. Deselect it. |
 | `H3 width and height must be multiples of 32` | Use multiples of 32, at least 64. |
-| `H3 generates one picture at a time` | Set Batch Size to 1 and use Batch Count. |
+| `... needs the plain latent` | Hires. fix, inpainting, the latent upscale resize mode, variation seed, seed resize and Batch Size above 1 work with MiniMax-H3-Image only, and not with **[H3] Packed latent** on. With P-H3-Image, turn the feature off (Batch Count instead of Batch Size). |
+| `The pictures of an H3 batch need one prompt` | Wildcards or a script gave the pictures of one batch different prompts. Set Batch Size to 1 and use Batch Count. |
+| `A masked H3 edit generates the whole picture` | Set **Inpaint area** to **Whole picture**, or turn off [H3] Enable Reference to inpaint with Forge's own img2img. |
 | `The img2img input image did not reach H3` | Set **Settings → VAE → VAE for Encoding** to **Full**. |
 | `taeh3 preview unavailable, using the RGB preview` | The TAESD live preview could not download or read `models/VAE-taesd/taeh3.safetensors`. Check the connection, or download the file from madebyollin/taehv (`safetensors/taeh3.safetensors`) into that folder yourself. `is not madebyollin's taeh3`: another TAE has that name (Kijai's earlier one); delete it. Restart Forge to try again. |
 | The process is killed while loading or adding a LoRA | Not enough system RAM. Close other programs, restart Forge before changing the text encoder, and prefer the smaller files. |
