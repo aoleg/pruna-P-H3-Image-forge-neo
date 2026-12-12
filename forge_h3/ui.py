@@ -17,6 +17,8 @@ NATIVE_CONTROLS = ("sampling", "scheduler", "cfg_scale")
 # Settings shows it (Forge Neo's processing script names it just "enable"); hidden and turned off while an H3
 # checkpoint is selected, shown again after
 HIDDEN_ACCORDIONS = ("hr", "enable")
+# Hires. fix works on the plain latent: shown for MiniMax-H3-Image while [H3] Plain latent is on
+PLAIN_ACCORDIONS = ("hr",)
 PANELS = []
 logger = logging.getLogger("forge_h3")
 
@@ -123,8 +125,9 @@ class Panel:
         defaults = [{key: getattr(c, key) for key in ("minimum", "maximum", "step", "label", "visible", "choices", "interactive")
                      if hasattr(c, key)} for c in native]
         preset_input = [preset] if preset is not None else []
-        hidden = [(COMPONENTS[key], COMPONENTS[f"{key}-checkbox"]) for key in (f"{self.tab}_{name}" for name in HIDDEN_ACCORDIONS)
-                  if key in COMPONENTS and f"{key}-checkbox" in COMPONENTS]
+        hidden_names = [name for name in HIDDEN_ACCORDIONS
+                        if f"{self.tab}_{name}" in COMPONENTS and f"{self.tab}_{name}-checkbox" in COMPONENTS]
+        hidden = [(COMPONENTS[f"{self.tab}_{name}"], COMPONENTS[f"{self.tab}_{name}-checkbox"]) for name in hidden_names]
         inputs = [checkpoint, modules, self.saved] + native + preset_input
         outputs = ([self.accordion, self.status, self.summary, self.saved] + native + preset_input
                    + [component for pair in hidden for component in pair])
@@ -187,7 +190,8 @@ class Panel:
             else:
                 status = "H3 makes one still image per generation."
             return ([gr.update(visible=active), status, summary, saved] + updates
-                    + ([gr.update()] if preset is not None else []) + hidden_updates(len(hidden), active, leaving))
+                    + ([gr.update()] if preset is not None else [])
+                    + hidden_updates(hidden_names, active, leaving, shown_accordions(profile)))
 
         for event in (checkpoint.change, modules.change):
             event(update, inputs=inputs, outputs=outputs, queue=False, show_progress=False)
@@ -210,13 +214,31 @@ def preset_settings(tab, profile=H3_IMAGE):
     return sampler, scheduler, cfg if cfg > 0 else None
 
 
-def hidden_updates(count, active, leaving):
-    """For each hidden accordion: the accordion, then its checkbox (the value Forge reads)."""
-    if active:
-        return [gr.update(visible=False), gr.update(value=False)] * count
-    if leaving:
-        return [gr.update(visible=True), gr.update()] * count
-    return [gr.update(), gr.update()] * count
+def shown_accordions(profile) -> tuple[str, ...]:
+    """The hidden accordions that stay shown for this profile: Hires. fix for MiniMax-H3-Image on the plain latent.
+    The setting is read when the checkpoint or the modules change and on page load."""
+    if profile is not H3_IMAGE:
+        return ()
+    from modules import shared
+
+    from .integration import PLAIN_LATENT_SETTING
+    return PLAIN_ACCORDIONS if getattr(shared.opts, PLAIN_LATENT_SETTING, False) else ()
+
+
+def hidden_updates(names, active, leaving, shown=()):
+    """For each hidden accordion (by name): the accordion, then its checkbox (the value Forge reads). shown: the
+    ones H3 takes right now, which stay as the user left them."""
+    updates = []
+    for name in names:
+        if active and name in shown:
+            updates += [gr.update(visible=True), gr.update()]
+        elif active:
+            updates += [gr.update(visible=False), gr.update(value=False)]
+        elif leaving:
+            updates += [gr.update(visible=True), gr.update()]
+        else:
+            updates += [gr.update(), gr.update()]
+    return updates
 
 
 def bind_all(trigger="ui_tabs"):

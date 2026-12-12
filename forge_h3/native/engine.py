@@ -139,8 +139,11 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
         # every generation
         self.references: list[torch.Tensor] = []
         # standard img2img: Forge's input image is encoded and noised at Denoising strength (the [H3] Enable
-        # Reference setting off); otherwise the input image is <Picture 1> and encode_first_stage is a placeholder
+        # Reference setting off), and Hires. fix encodes its upscaled first pass; otherwise the input image is
+        # <Picture 1> and encode_first_stage is a placeholder
         self.img2img_input = False
+        # Hires. fix's first pass is still to be upscaled: its decode keeps the whole picture (no output scale)
+        self.hires_pending = False
         # MiniMax-H3-Image on Forge's own image latent [B, 24, H/16, W/16] (the [H3] Plain latent setting)
         self.plain = False
         # the [H3] Output scale setting: the fraction of each side of the decoded picture that is kept (area filter)
@@ -176,8 +179,14 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
         self.blank_window = window if window is not None and not window.full else None
 
     def set_img2img(self, standard: bool) -> None:
-        """Called by the script for every generation: whether Forge's img2img input image starts the sampling."""
+        """Called by the script for every generation: whether Forge's input image starts the sampling (standard
+        img2img, Hires. fix's second pass), so encode_first_stage encodes it."""
         self.img2img_input = bool(standard)
+
+    def set_hires(self, pending: bool) -> None:
+        """Called by the script: True for a txt2img generation with Hires. fix until its second pass starts. The
+        output scale waits for the last decode."""
+        self.hires_pending = bool(pending)
 
     def set_plain(self, plain: bool) -> None:
         """Called by the script for every generation: whether MiniMax-H3-Image samples the plain latent
@@ -345,7 +354,7 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
             advice = " Start Forge Neo with --fp32-vae." if vae.vae_dtype != torch.float32 else ""
             raise H3Error(f"The H3 VAE produced NaN or Inf values: the picture would come out black.{advice}")
         frame = pixels[:, :, 0].float()
-        if self.output_scale < 1:
+        if self.output_scale < 1 and not getattr(self, "hires_pending", False):
             frame = area_resize(frame, self.output_scale)
         generation.frame = frame.cpu()
         return generation.frame.mul(2.0).sub(1.0)

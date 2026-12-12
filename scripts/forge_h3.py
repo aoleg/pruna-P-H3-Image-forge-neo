@@ -94,8 +94,9 @@ def settings():
                                              infotext=integration.PLAIN_LATENT_INFOTEXT)
                            .info("experimental: MiniMax-H3-Image samples Forge's own image latent instead of the packed "
                                  "one; the same seed should give the same picture. Compare with the X/Y/Z plot axis "
-                                 "\"[H3] Plain latent\". With it on, img2img inpainting ([H3] Enable Reference off), "
-                                 "the latent upscale resize mode, variation seed and seed resize work"))
+                                 "\"[H3] Plain latent\". With it on, Hires. fix, img2img inpainting ([H3] Enable "
+                                 "Reference off), the latent upscale resize mode, variation seed and seed resize work. "
+                                 "Hires. fix shows once the checkpoint is selected again or the page is reloaded"))
     low, high = sampler.S_NOISE_RANGE
     noise_slider = {"minimum": low, "maximum": high, "step": 0.1}
     shared.opts.add_option(sampler.S_NOISE_START_SETTING,

@@ -28,6 +28,9 @@ API_DEFAULT_DISTILLED_CFG = 3.5
 LATENT_UPSCALE = 3
 # what a refusal that the plain latent lifts adds to its message
 PLAIN_HINT = "turn on Settings > MiniMax H3 > [H3] Plain latent for MiniMax-H3-Image"
+# Forge's Hires. fix choices that keep the first pass's model
+SAME_CHECKPOINT = "Use same checkpoint"
+SAME_MODULES = "Use same choices"
 
 
 def checkpoint_info(value):
@@ -60,6 +63,11 @@ def module_paths(values):
     return result
 
 
+def hires_requested(p) -> bool:
+    """Hires. fix, or the Upscale button on a finished txt2img picture (Forge's txt2img_upscale, a Hires. fix pass)."""
+    return bool(getattr(p, "enable_hr", False) or getattr(p, "txt2img_upscale", False))
+
+
 def seed_resized(p) -> bool:
     return getattr(p, "seed_resize_from_w", -1) > 0 and getattr(p, "seed_resize_from_h", -1) > 0
 
@@ -69,8 +77,18 @@ def validate_processing(p, plain=False, edit=False):
     edit: img2img is an H3 edit ([H3] Enable Reference on)."""
     if getattr(p, "batch_size", 1) != 1:
         raise H3Error("H3 generates one picture at a time: set Batch Size to 1 and use Batch Count.")
-    if getattr(p, "enable_hr", False) or getattr(p, "txt2img_upscale", False):
-        raise H3Error("Disable Hires. fix for H3 generation.")
+    if hires_requested(p):
+        if not plain:
+            raise H3Error(f"Hires. fix needs the plain latent: {PLAIN_HINT}, or disable Hires. fix.")
+        checkpoint = getattr(p, "hr_checkpoint_name", None)
+        if checkpoint and checkpoint != SAME_CHECKPOINT:
+            raise H3Error(f"H3's Hires. fix runs on the same model: set Hires Checkpoint to {SAME_CHECKPOINT}.")
+        modules = getattr(p, "hr_additional_modules", None)
+        if modules is None:
+            # an API request that leaves it out: Forge would reload the model with no VAE and text encoder
+            p.hr_additional_modules = [SAME_MODULES]
+        elif SAME_MODULES not in modules:
+            raise H3Error(f"H3's Hires. fix runs on the same model: set Hires VAE / Text Encoder to {SAME_MODULES}.")
     if getattr(p, "restore_faces", False):
         raise H3Error("Disable Restore faces for H3 generation.")
     if getattr(p, "image_mask", None) is not None:
@@ -241,7 +259,10 @@ def _before_process(p):
     img2img = isinstance(p, processing.StableDiffusionProcessingImg2Img)
     reference = img2img and reference_mode(p)
     validate_processing(p, plain=p.h3_plain, edit=reference)
+    p.h3_hires = not img2img and hires_requested(p)
     detail = ", plain latent" if p.h3_plain else ""
+    if p.h3_hires:
+        detail += ", then Hires. fix"
     if getattr(p, "image_mask", None) is not None:
         detail += ", inpainting"
     if img2img:
@@ -300,11 +321,17 @@ def process(p, blank=False, blank_from=blank_reference.DEFAULT_START, blank_to=b
     # Forge caches the conditioning by prompt, which knows nothing of the pictures before it
     if refs or engine.condition_images():
         p.clear_prompt_cache()
+        clear_hires_prompt_cache(p)
     engine.set_references(refs, vision, profile.picture_label)
     engine.set_blank_window(window)
-    engine.set_img2img(getattr(p, "h3_standard_img2img", False))
     plain = getattr(p, "h3_plain", False)
+    hires = getattr(p, "h3_hires", False)
+    # the input image is encoded for standard img2img, and for Hires. fix, which encodes the upscaled first pass (or,
+    # with the Upscale button, the finished picture)
+    engine.set_img2img(getattr(p, "h3_standard_img2img", False) or hires)
     engine.set_plain(plain)
+    # the output scale applies to the last decode only, not to the first pass that Hires. fix upscales
+    engine.set_hires(hires)
     if plain:
         p.extra_generation_params[PLAIN_LATENT_INFOTEXT] = True
         # Forge makes its noise for this generation after scripts.process; normally model_loaded has set this already
@@ -338,6 +365,10 @@ def process(p, blank=False, blank_from=blank_reference.DEFAULT_START, blank_to=b
         # an API request that leaves distilled_cfg_scale out gets Forge's Flux default; use the preset's Shift
         shift = preset_values(profile, "t2i")[3]
         p.distilled_cfg_scale = profile.shift if shift is None else shift
+    if hires and (selected_arch() != profile.name or (getattr(p, "is_api", False)
+                                                     and getattr(p, "hr_distilled_cfg", None) == API_DEFAULT_DISTILLED_CFG)):
+        # the same for Hires. fix's slider, so its infotext ("Hires Shift") is not another model's default
+        p.hr_distilled_cfg = p.distilled_cfg_scale
 
 
 def before_sampling(p, noise):
@@ -371,13 +402,29 @@ def before_sampling(p, noise):
     patches.begin_sampling()
 
 
+def clear_hires_prompt_cache(p) -> None:
+    """Forge's Hires. fix conditioning cache (cached_hr_c / cached_hr_uc, shared with the class), which
+    clear_prompt_cache leaves: emptied in place, for this generation and the next."""
+    for name in ("cached_hr_c", "cached_hr_uc"):
+        cache = getattr(p, name, None)
+        if isinstance(cache, list):
+            cache[:] = [None] * len(cache)
+
+
 def _before_plain_sampling(p, request, noise):
     """The plain latent: Forge's own noise [B, 24, H/16, W/16] and its own RNG stay, variation seeds included. Seeded
     noise has the same values in either shape, so a picture matches its packed twin. Forge's noise has to fit the
     requested size: one made at another latent factor (opt_f) would be generated at another size. Seed resize is
     remade at H3's latent factor. Inpainting masks are Forge's own: it blends the encoded input image back in at every
     step."""
-    shape = p.sd_model.prepare(request.width, request.height, int(p.seeds[0]))
+    width, height = request.width, request.height
+    if getattr(p, "is_hr_pass", False) and noise.ndim == 4:
+        # Hires. fix's second pass: Forge made its noise at the target size // 16, which is the size it runs at (up to
+        # 15 px under a target that is not a multiple of 16)
+        width, height = noise.shape[-1] * LATENT_FACTOR, noise.shape[-2] * LATENT_FACTOR
+        p.sd_model.set_hires(False)
+        print(f"[MiniMax H3] Hires. fix: second pass at {width}x{height}")
+    shape = p.sd_model.prepare(width, height, int(p.seeds[0]))
     if noise.ndim != 4 or tuple(noise.shape[1:]) != tuple(shape):
         error = H3Error(f"Forge made a {tuple(noise.shape)} latent for H3's plain latent, not [B, {shape[0]}, "
                         f"{shape[1]}, {shape[2]}]: another extension may have changed the latent size. Turn off "
