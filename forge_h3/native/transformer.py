@@ -212,8 +212,10 @@ class MiniMaxH3Model(nn.Module):
                     video, audio = x[i:i + 1].unsqueeze(2), x.new_zeros(shapes.audio)
                 else:
                     video, audio = shapes.unpack(x[i:i + 1])
+                # each batch item's own seed for the reference rows' noise, so an item equals its single run
+                item_payload = {**payload, "seed": generation.item_seed(i)}
                 v, a = self.forward_streams([video, audio], timestep[i:i + 1], context[i:i + 1],
-                                            {**transformer_options, "minimax_h3_item": i}, minimax_payload=payload)
+                                            {**transformer_options, "minimax_h3_item": i}, minimax_payload=item_payload)
                 outputs.append(v.squeeze(2) if plain else shapes.pack(v, a))
         if measure:
             torch.cuda.synchronize(x.device)

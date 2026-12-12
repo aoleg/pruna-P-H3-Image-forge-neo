@@ -92,10 +92,17 @@ class Generation:
     # with a text-only encoder (Molmo2) the pictures leave no vision block: the tokens their labels put before the
     # prompt
     label_tokens: int = 0
-    frame: torch.Tensor | None = None  # [1, 3, H, W] float in [0, 1], after decoding
+    frame: torch.Tensor | None = None  # [B, 3, H, W] float in [0, 1], after decoding
     memory_reported: bool = False      # the first sampling step printed its working memory
     # a blank reference for part of the denoising: (sigma_from, sigma_to), the conditioning then carries both prompts
     # (blank_reference.py); None when the references apply to every step
     blank: tuple[float, float] | None = None
     # MiniMax-H3-Image on Forge's own image latent [B, 24, H/16, W/16] (the [H3] Plain latent setting), not packed
     plain: bool = False
+    # each batch item's seed (Forge's p.seeds), for the reference rows' noise; empty: seed for every item
+    seeds: list = field(default_factory=list)
+
+    def item_seed(self, row: int) -> int:
+        """The seed of the batch item a model row belongs to: Forge stacks the prompt's rows and then the negative
+        prompt's, so row i is item i modulo the batch."""
+        return int(self.seeds[row % len(self.seeds)]) if self.seeds else int(self.seed)

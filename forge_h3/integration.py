@@ -75,8 +75,9 @@ def seed_resized(p) -> bool:
 def validate_processing(p, plain=False, edit=False):
     """plain: the generation runs on the plain latent, where Forge's masks and seed tools work on an image latent;
     edit: img2img is an H3 edit ([H3] Enable Reference on)."""
-    if getattr(p, "batch_size", 1) != 1:
-        raise H3Error("H3 generates one picture at a time: set Batch Size to 1 and use Batch Count.")
+    if getattr(p, "batch_size", 1) != 1 and not plain:
+        raise H3Error(f"A batch size above 1 needs the plain latent: {PLAIN_HINT}, or set Batch Size to 1 and use "
+                      "Batch Count.")
     if hires_requested(p):
         if not plain:
             raise H3Error(f"Hires. fix needs the plain latent: {PLAIN_HINT}, or disable Hires. fix.")
@@ -405,6 +406,19 @@ def before_sampling(p, noise):
     patches.begin_sampling()
 
 
+def check_batch_prompts(p) -> None:
+    """A batch shares one model call per step; Forge pads prompts of different lengths to one length by repeating the
+    last token, which H3 would read as more text. A batch has to share its prompt and its negative prompt (Batch
+    Count runs each picture alone)."""
+    for name in ("prompts", "negative_prompts", "hr_prompts", "hr_negative_prompts"):
+        prompts = list(getattr(p, name, None) or [])
+        if len(set(map(str, prompts))) > 1:
+            error = H3Error("The pictures of an H3 batch need one prompt (wildcards and the like give each its own): "
+                            "set Batch Size to 1 and use Batch Count.")
+            set_pending_error(error)
+            raise error
+
+
 def clear_hires_prompt_cache(p) -> None:
     """Forge's Hires. fix conditioning cache (cached_hr_c / cached_hr_uc, shared with the class), which
     clear_prompt_cache leaves: emptied in place, for this generation and the next."""
@@ -427,7 +441,10 @@ def _before_plain_sampling(p, request, noise):
         width, height = noise.shape[-1] * LATENT_FACTOR, noise.shape[-2] * LATENT_FACTOR
         p.sd_model.set_hires(False)
         print(f"[MiniMax H3] Hires. fix: second pass at {width}x{height}")
+    check_batch_prompts(p)
     shape = p.sd_model.prepare(width, height, int(p.seeds[0]))
+    # each batch item's seed, so an item of a batch equals the single picture of its seed
+    p.sd_model.generation.seeds = [int(seed) for seed in p.seeds]
     if noise.ndim != 4 or tuple(noise.shape[1:]) != tuple(shape):
         error = H3Error(f"Forge made a {tuple(noise.shape)} latent for H3's plain latent, not [B, {shape[0]}, "
                         f"{shape[1]}, {shape[2]}]: another extension may have changed the latent size. Turn off "

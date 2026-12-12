@@ -308,27 +308,36 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
         """Forge's img2img init hands over the input image, resized to the output, [B, 3, H, W] in [-1, 1]. Standard
         img2img encodes it into the packed latent (the audio stub at zero, as ComfyUI's empty latent) for Forge to
         noise at Denoising strength; an edit takes the picture elsewhere and gets a placeholder here. With the plain
-        latent both are [1, 24, H/16, W/16], the placeholder zeros (Forge's resize and mask code then sees an image
-        latent). The resize mode "Latent upscale" (plain only) encodes the input image at its own size, which is
-        centre-cropped to whole latent pixels (16 px) first; Forge then interpolates the latent to the output size."""
+        latent both are [B, 24, H/16, W/16], one row per batch item (Forge repeats one input image for the batch: it is
+        encoded once), the placeholder zeros (Forge's resize and mask code then sees an image latent). The resize mode
+        "Latent upscale" (plain only) encodes the input image at its own size, which is centre-cropped to whole latent
+        pixels (16 px) first; Forge then interpolates the latent to the output size."""
         raise_pending_error()
         plain = getattr(self, "plain", False)
         if plain:
             x = crop_to_latent_grid(x)
         height, width = x.shape[-2], x.shape[-1]
         shapes = still_shapes(width, height, audio=self.has_audio)
+        rows = x.shape[0] if plain else 1
         if not getattr(self, "img2img_input", False):
             if plain:
-                return torch.zeros((1, *shapes.plain), device=x.device)
+                return torch.zeros((rows, *shapes.plain), device=x.device)
             return torch.zeros((1, 1, 1, 1), device=x.device)
         vae = self.forge_objects.vae
         memory_management.load_models_gpu([vae.patcher], memory_required=encode_memory((1, 3, 1, height, width), vae.vae_dtype))
-        pixels = x[:1].unsqueeze(2).to(vae.device, vae.vae_dtype)  # [1, 3, 1, H, W]
-        video = vae.first_stage_model.encode(pixels).float()
-        if tuple(video.shape) != shapes.video:
-            raise H3Error(f"The H3 VAE encoded the input image to {tuple(video.shape)}, not {shapes.video}")
+        latents = []
+        for i in range(rows):
+            if i and torch.equal(x[i], x[i - 1]):
+                latents.append(latents[-1])
+                continue
+            pixels = x[i:i + 1].unsqueeze(2).to(vae.device, vae.vae_dtype)  # [1, 3, 1, H, W]
+            video = vae.first_stage_model.encode(pixels).float()
+            if tuple(video.shape) != shapes.video:
+                raise H3Error(f"The H3 VAE encoded the input image to {tuple(video.shape)}, not {shapes.video}")
+            latents.append(video)
         if plain:
-            return video[:, :, 0].to(x.device)
+            return torch.cat(latents)[:, :, 0].to(x.device)
+        video = latents[0]
         audio = torch.zeros(shapes.audio, dtype=video.dtype, device=video.device)
         return shapes.pack(video, audio).to(x.device)
 
@@ -338,23 +347,27 @@ class MiniMaxH3Engine(ForgeDiffusionEngine):
         plain = generation is not None and generation.plain and generation.shapes.is_plain(x)
         if generation is None or not (plain or x.shape[-1] == generation.shapes.size):
             raise RuntimeError("[MiniMax H3] the latent does not belong to the current H3 generation")
-        if not finite(x[:1]):
+        # every batch item of a plain latent, one at a time; the packed latent is one picture
+        rows = x.shape[0] if plain else 1
+        if not finite(x[:rows]):
             raise H3Error("H3 sampling produced NaN or Inf values: the picture would come out black or as noise. Try "
                           "another sampler, scheduler or attention option.")
-        if plain:
-            video = x[:1].float().unsqueeze(2)  # [1, 24, 1, h, w]
-        else:
-            video, _ = generation.shapes.unpack(x[:1].float())
-
         vae = self.forge_objects.vae
         # room for the decoder's activations too, so the DiT or the text encoder make way when they must
         memory_management.load_models_gpu([vae.patcher], memory_required=decode_memory(generation.shapes))
-        pixels = vae.first_stage_model.decode(video.to(vae.device, vae.vae_dtype))  # [1, 3, 1, H, W] in [0, 1]
-        if not finite(pixels):
-            advice = " Start Forge Neo with --fp32-vae." if vae.vae_dtype != torch.float32 else ""
-            raise H3Error(f"The H3 VAE produced NaN or Inf values: the picture would come out black.{advice}")
-        frame = pixels[:, :, 0].float()
-        if self.output_scale < 1 and not getattr(self, "hires_pending", False):
-            frame = area_resize(frame, self.output_scale)
-        generation.frame = frame.cpu()
+        frames = []
+        for i in range(rows):
+            if plain:
+                video = x[i:i + 1].float().unsqueeze(2)  # [1, 24, 1, h, w]
+            else:
+                video, _ = generation.shapes.unpack(x[:1].float())
+            pixels = vae.first_stage_model.decode(video.to(vae.device, vae.vae_dtype))  # [1, 3, 1, H, W] in [0, 1]
+            if not finite(pixels):
+                advice = " Start Forge Neo with --fp32-vae." if vae.vae_dtype != torch.float32 else ""
+                raise H3Error(f"The H3 VAE produced NaN or Inf values: the picture would come out black.{advice}")
+            frame = pixels[:, :, 0].float()
+            if self.output_scale < 1 and not getattr(self, "hires_pending", False):
+                frame = area_resize(frame, self.output_scale)
+            frames.append(frame.cpu())
+        generation.frame = torch.cat(frames)
         return generation.frame.mul(2.0).sub(1.0)

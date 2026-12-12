@@ -96,7 +96,7 @@ def settings():
                                  "one; the same seed should give the same picture. Compare with the X/Y/Z plot axis "
                                  "\"[H3] Plain latent\". With it on, Hires. fix, img2img inpainting (also as a masked edit: "
                                  "[H3] Enable Reference on, Inpaint area Whole picture), the latent upscale resize "
-                                 "mode, variation seed and seed resize work. "
+                                 "mode, variation seed, seed resize and Batch Size above 1 work. "
                                  "Hires. fix shows once the checkpoint is selected again or the page is reloaded"))
     low, high = sampler.S_NOISE_RANGE
     noise_slider = {"minimum": low, "maximum": high, "step": 0.1}
