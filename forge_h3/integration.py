@@ -106,11 +106,21 @@ OUTPUT_SCALES = {"1": Fraction(1), "3/4": Fraction(3, 4), "2/3": Fraction(2, 3),
                  "1/4": Fraction(1, 4)}
 
 
-def reference_mode() -> bool:
+def _bool_setting(p, name: str, default: bool) -> bool:
+    """A checkbox setting for this generation, its override (an API call, an X/Y/Z axis, a pasted infotext) first:
+    Forge applies p.override_settings to shared.opts only after the scripts' before_process."""
+    from modules import shared
+    overrides = getattr(p, "override_settings", None) or {}
+    value = overrides[name] if name in overrides else getattr(shared.opts, name, default)
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return bool(value)
+
+
+def reference_mode(p=None) -> bool:
     """The [H3] Enable Reference setting (Forge's klein_do_reference and the like): on, img2img is an edit with the
     input image as <Picture 1>; off, img2img is Forge's standard one, the input image noised at Denoising strength."""
-    from modules import shared
-    return bool(getattr(shared.opts, REFERENCE_SETTING, True))
+    return _bool_setting(p, REFERENCE_SETTING, True)
 
 
 def output_scale() -> tuple[str, Fraction]:
@@ -133,12 +143,7 @@ def resolution_shift() -> float:
 
 def plain_latent_requested(p) -> bool:
     """The [H3] Plain latent setting for this generation: an override (an X/Y/Z axis, a pasted infotext) first."""
-    from modules import shared
-    overrides = getattr(p, "override_settings", None) or {}
-    value = overrides[PLAIN_LATENT_SETTING] if PLAIN_LATENT_SETTING in overrides else getattr(shared.opts, PLAIN_LATENT_SETTING, False)
-    if isinstance(value, str):
-        return value.strip().lower() == "true"
-    return bool(value)
+    return _bool_setting(p, PLAIN_LATENT_SETTING, False)
 
 
 def model_loaded(sd_model) -> None:
@@ -219,7 +224,7 @@ def _before_process(p):
             _note_plain_not_applied(profile)
     detail = ", plain latent" if p.h3_plain else ""
     if isinstance(p, processing.StableDiffusionProcessingImg2Img):
-        reference = reference_mode()
+        reference = reference_mode(p)
         validate_img2img(p, components, reference)
         if reference:
             # the original pictures, sized for the VAE and for the text encoder as the model's ComfyUI node does
