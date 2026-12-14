@@ -30,11 +30,18 @@ def _read_header(path, size, mtime):
     try:
         with open(path, "rb") as stream:
             prefix = stream.read(8)
+            name = Path(path).name
             if len(prefix) != 8:
-                raise H3Error("Invalid safetensors header: missing length.")
+                raise H3Error(f"Invalid safetensors header in {name}: the file is too short to be a model. "
+                              "Download it again.")
+            if prefix.removeprefix(b"\xef\xbb\xbf").lstrip().startswith((b"<", b"{")):
+                raise H3Error(f"{name} is a web page or a text file, not a model: the download saved a page instead "
+                              "of the file. Download it again with a direct /resolve/ link (the README's links are) "
+                              "and check that its size matches the one on Hugging Face.")
             length = struct.unpack("<Q", prefix)[0]
             if not 2 <= length <= MAX_HEADER_BYTES or length > size - 8:
-                raise H3Error("Invalid or oversized safetensors header.")
+                raise H3Error(f"Invalid or oversized safetensors header in {name}: the file is damaged or not a "
+                              "safetensors model. Download it again.")
             header = json.loads(stream.read(length), object_pairs_hook=_unique_pairs)
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise H3Error(f"Cannot read safetensors header: {exc}") from exc
