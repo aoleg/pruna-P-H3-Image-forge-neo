@@ -239,11 +239,22 @@ def note_precision_flags(components=None):
               "the flag if small details come out garbled.")
 
 
+def drop_refiner(p):
+    """Forge's Refiner swaps another checkpoint in partway through sampling, which an H3 generation cannot take. The
+    panel hides and clears it while an H3 checkpoint is selected, but a value from another preset or an API call can
+    still arrive here; Forge reads it only after the scripts' before_process, so H3 runs without it."""
+    if getattr(p, "refiner_checkpoint", None) not in (None, "", "None", "none"):
+        print("[MiniMax H3] The Refiner does not apply to H3; this generation runs without it.")
+    p.refiner_checkpoint = None
+    p.refiner_switch_at = None
+
+
 def _before_process(p):
     p.h3_references = []
     info = select_h3(p)
     if info is None:
         return
+    drop_refiner(p)
     from modules import processing, shared
     overrides = getattr(p, "override_settings", {})
     components = resolve_components(info.filename, module_paths(overrides.get("forge_additional_modules", shared.opts.forge_additional_modules)))
