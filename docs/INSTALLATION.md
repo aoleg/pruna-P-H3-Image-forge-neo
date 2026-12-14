@@ -1,6 +1,6 @@
 # Installation and troubleshooting
 
-Version 0.27.0. The H3 architecture runs on Forge Neo's own loader, samplers and memory management; the extension installs no Python package. See the [README](../README.md) for the short version.
+Version 0.27.1. The H3 architecture runs on Forge Neo's own loader, samplers and memory management; the extension installs no Python package. See the [README](../README.md) for the short version.
 
 ## Requirements
 
@@ -72,7 +72,7 @@ Files are recognized by their tensor layout, not by their name.
 2. Select the checkpoint in the checkpoint selector.
 3. Under **VAE / Text Encoder**, select the text encoder and the VAE, one of each (a Molmo2 text encoder takes its projection from its own folder, or select that file too). The **Components** part of the **MiniMax H3** panel lists what was recognized and which model it is.
 4. Set Width and Height: multiples of 32, at least 64. MiniMax-H3-Image works from 4 to 20 MP and is best around 16 MP (4096×4096, 4736×3552, 5024×3360, 5472×3072, 6272×2688). P-H3-Image renders best at about 8 MP (2912×2912 and the sizes in its README) and edits at about 4 MP.
-5. For a LoRA, add it to the prompt: `<lora:p-h3-image_lora_bf16:1>` puts P-H3-Image on a MiniMax H3 checkpoint. On a quantized checkpoint the extension keeps the INT8 matmuls and adds the LoRA as a low-rank term; set **Diffusion in Low Bits** to **Automatic (fp16 LoRA)** if Forge reports it cannot merge the LoRA.
+5. For a LoRA, add it to the prompt: `<lora:p-h3-image_lora_bf16:1>` puts P-H3-Image on a MiniMax H3 checkpoint. On a quantized checkpoint the extension keeps the INT8 matmuls and adds the LoRA as a low-rank term, also on layers that Never OOM or a partial load keeps in system RAM; set **Diffusion in Low Bits** to **Automatic (fp16 LoRA)** if Forge reports it cannot merge the LoRA.
 
 ## img2img
 
